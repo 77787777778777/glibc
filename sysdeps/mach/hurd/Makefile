@@ -314,7 +314,7 @@ test-xfail-tst-qsortx7-mem = yes
 endif
 
 ifeq ($(subdir),htl)
-tests += tst-hurd-cond-stale-wakeup
+tests += tst-hurd-cond-stale-wakeup tst-hurd-timedwait-signals
 endif
 
 # For bug 30167

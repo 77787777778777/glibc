@@ -219,6 +219,10 @@ ifeq (misc, $(subdir))
 sysdep_routines += writev_nocancel writev_nocancel_nostatus mremap
 endif
 
+ifeq ($(subdir),signal)
+tests += tst-resethand-sigill
+endif
+
 ifeq ($(subdir),sunrpc)
 sysdep_headers += nfs/nfs.h
 endif

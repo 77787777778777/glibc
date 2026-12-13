@@ -33,6 +33,13 @@ __pthread_wakeup (struct __pthread *thread)
   err = __mach_msg (&thread->wakeupmsg, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
 		    sizeof (thread->wakeupmsg), 0, MACH_PORT_NULL,
 		    0, MACH_PORT_NULL);
+  /* Wakeup port qlimit is 1 (pt-thread-alloc.c): a duplicate
+     wakeup while one is queued fails at once with
+     MACH_SEND_TIMED_OUT.  Not an error (the queued message
+     suffices); tolerate it instead of aborting the canceller
+     under a node lock.  Any other failure still asserts.  */
+  if (err == MACH_SEND_TIMED_OUT)
+    return;
   assert_perror (err);
 }
 libc_hidden_def (__pthread_wakeup)

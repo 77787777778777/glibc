@@ -61,9 +61,11 @@ __pthread_hurd_cond_timedwait_internal (pthread_cond_t *cond,
   {
     int unblock;
 
+    /* Wakeup only: cancellation itself is observed via the
+       ss->cancel flag (hurd_thread_cancel) or cancel_pending
+       (pthread_cancel, checked under ss->lock on return).
+       Shared body with the HTL hook installed below. */
     __pthread_spin_wait (&cond->__lock);
-    /* The thread only needs to be awaken if it's blocking or about to block.
-       If it was already unblocked, it's not queued any more.  */
     unblock = self->prevp != NULL;
     if (unblock)
       __pthread_dequeue (self);
@@ -71,6 +73,15 @@ __pthread_hurd_cond_timedwait_internal (pthread_cond_t *cond,
 
     if (unblock)
       __pthread_wakeup (self);
+  }
+  /* HTL cancel hook (pthread_cancel, deferred): same dequeue+wake
+     as cancel_me.  self->cancel_hook is invoked by
+     __pthread_cancel with cancel_lock held; it must not take
+     cancel_lock itself (cancel_me takes only cond->__lock). */
+  void htl_cancel_hook (void *arg)
+  {
+    (void) arg;
+    cancel_me ();
   }
 
   assert (ss->intr_port == MACH_PORT_NULL);	/* Sanity check for signal bugs. */
@@ -89,7 +100,27 @@ __pthread_hurd_cond_timedwait_internal (pthread_cond_t *cond,
      hurd_thread_cancel can never suspend us and then deadlock waiting for
      the condition variable's lock.  */
 
+  /* Register the HTL hook before blocking, as the generic cond
+     wait does: without it a deferred pthread_cancel sets pending
+     but nothing wakes this thread, which checks only ss->cancel.
+     Install under cancel_lock with the pending test, so a racing
+     cancel either sees the hook or sets pending before we block.
+     Lock order ss->lock -> cancel_lock everywhere here. */
   __spin_lock (&ss->lock);
+  __pthread_mutex_lock (&self->cancel_lock);
+  if (self->cancel_state == PTHREAD_CANCEL_ENABLE && self->cancel_pending)
+    {
+      /* Cancelled on entry: return with MUTEX locked (the
+	 caller's contract, as on the ss->cancel entry path below). */
+      __pthread_mutex_unlock (&self->cancel_lock);
+      __spin_unlock (&ss->lock);
+      return EINTR;
+    }
+  self->cancel_hook = htl_cancel_hook;
+  self->cancel_hook_arg = NULL;
+  /* Enqueue while holding cancel_lock: the hook dequeues+wakes
+     only queued waiters, so install+enqueue must be atomic
+     against a cancel in the gap, or no wakeup is sent. */
   __pthread_spin_wait (&cond->__lock);
   cancel = ss->cancel;
   if (cancel)
@@ -106,6 +137,7 @@ __pthread_hurd_cond_timedwait_internal (pthread_cond_t *cond,
       ss->cancel_hook = &cancel_me;
     }
   __pthread_spin_unlock (&cond->__lock);
+  __pthread_mutex_unlock (&self->cancel_lock);
   __spin_unlock (&ss->lock);
 
   /* Increase the waiter reference count.  Relaxed MO is sufficient because
@@ -116,10 +148,16 @@ __pthread_hurd_cond_timedwait_internal (pthread_cond_t *cond,
 
   if (cancel)
     {
-      /* Cancelled on entry.  Just leave the mutex locked.  */
+      /* Cancelled on entry.  Just leave the mutex locked. */
       mutex = NULL;
 
       __spin_lock (&ss->lock);
+      /* Drop the HTL hook installed above (tail clear below also
+	 runs, idempotently). */
+      __pthread_mutex_lock (&self->cancel_lock);
+      self->cancel_hook = NULL;
+      self->cancel_hook_arg = NULL;
+      __pthread_mutex_unlock (&self->cancel_lock);
     }
   else
     {
@@ -156,7 +194,16 @@ __pthread_hurd_cond_timedwait_internal (pthread_cond_t *cond,
       __pthread_spin_unlock (&cond->__lock);
 
       if (drain)
-	__pthread_block (self);
+	{
+	  /* Drain without blocking: ss->lock is held, so re-blocking
+	     could park forever if the waker's send raced the full
+	     queue.  An already-expired timed receive consumes a
+	     queued message identically and returns at once if empty;
+	     cancellation is handled by the flag check below. */
+	  struct timespec now_ts;
+	  __clock_gettime (CLOCK_REALTIME, &now_ts);
+	  __pthread_timedblock_intr (self, &now_ts, CLOCK_REALTIME);
+	}
     }
 
   /* If destruction is pending (i.e., the wake-request flag is nonzero) and we
@@ -166,12 +213,16 @@ __pthread_hurd_cond_timedwait_internal (pthread_cond_t *cond,
   if ((atomic_fetch_add_release (&cond->__wrefs, -2)) == 3)
     __gsync_wake (__mach_task_self (), (vm_offset_t) &cond->__wrefs, 0, 0);
 
-  /* Clear the hook, now that we are done blocking.  */
+  /* Clear both hooks; fold a racing pthread_cancel into
+     `cancel'.  The hook cannot fire concurrently: pthread_cancel
+     invokes it under cancel_lock, taken here under ss->lock. */
   ss->cancel_hook = NULL;
-  /* Check the cancellation flag; we might have unblocked due to
-     cancellation rather than a normal pthread_cond_signal or
-     pthread_cond_broadcast (or we might have just happened to get cancelled
-     right after waking up).  */
+  __pthread_mutex_lock (&self->cancel_lock);
+  self->cancel_hook = NULL;
+  self->cancel_hook_arg = NULL;
+  if (self->cancel_state == PTHREAD_CANCEL_ENABLE && self->cancel_pending)
+    cancel = 1;
+  __pthread_mutex_unlock (&self->cancel_lock);
   cancel |= ss->cancel;
   ss->cancel = 0;
   __spin_unlock (&ss->lock);

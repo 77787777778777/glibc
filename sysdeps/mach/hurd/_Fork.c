@@ -632,8 +632,16 @@ retry:
       _hurd_thread_sigstate_init (_hurd_global_sigstate, MACH_PORT_NULL);
 #else
       /* Only reinitialize the lock -- otherwise we might have to do additional
-         setup as done in hurdsig.c:_hurdsig_init.  */
+         setup as done in hurdsig.c:_hurdsig_init.  Also reset the
+	 wrapper recovery state copied from the parent: the child
+	 signal thread restarts at depth 0, and a stale depth would
+	 skip the global lock on every receiver lock forever (the
+	 copied counts named threads that do not exist here). */
       __spin_lock_init (&_hurd_global_sigstate->lock);
+      _hurdsig_global_lock_depth = 0;
+      ss->debug_owner = MACH_PORT_NULL;
+      ss->lock_global_held = 0;
+      ss->global_owner = MACH_PORT_NULL;
 #endif
 
       /* We are one of the (exactly) two threads in this new task, we

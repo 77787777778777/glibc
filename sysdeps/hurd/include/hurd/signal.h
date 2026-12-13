@@ -68,13 +68,19 @@ _hurd_critical_section_lock (void)
   return ss;
 }
 
-/* Check whether SS is a global receiver.  */
+/* Check whether SS is a global receiver.  The process-wide
+   sigstate itself is deliberately not one: treating it as one
+   made the wrapper take its own lock twice and self-deadlock
+   post_signal.  Real receivers are per-thread sigstates marked
+   by _hurd_sigstate_set_global_rcv with a live thread port.  */
 _HURD_SIGNAL_H_EXTERN_INLINE int
 _hurd_sigstate_is_global_rcv (const struct hurd_sigstate *ss)
 {
   extern struct hurd_sigstate *_hurd_global_sigstate;
 
   return (_hurd_global_sigstate != NULL)
+	 && (ss != _hurd_global_sigstate)
+	 && (ss->thread != MACH_PORT_NULL)
 	 && (ss->actions[0].sa_handler == SIG_IGN);
 }
 
@@ -101,23 +107,6 @@ _hurd_critical_section_unlock (void *our_lock)
     }
 }
 
-/* Lock/unlock a hurd_sigstate structure.  If the accessors below require
-   it, the global sigstate will be locked as well.  */
-_HURD_SIGNAL_H_EXTERN_INLINE void
-_hurd_sigstate_lock (struct hurd_sigstate *ss)
-{
-  if (_hurd_sigstate_is_global_rcv (ss))
-    __spin_lock (&_hurd_global_sigstate->lock);
-  __spin_lock (&ss->lock);
-}
-
-_HURD_SIGNAL_H_EXTERN_INLINE void
-_hurd_sigstate_unlock (struct hurd_sigstate *ss)
-{
-  __spin_unlock (&ss->lock);
-  if (_hurd_sigstate_is_global_rcv (ss))
-    __spin_unlock (&_hurd_global_sigstate->lock);
-}
 #endif /* defined __USE_EXTERN_INLINES && IS_IN (libc) */
 
 
@@ -135,7 +124,5 @@ libc_hidden_proto (_hurd_sigstate_delete)
 #ifdef _HURD_SIGNAL_H_HIDDEN_DEF
 libc_hidden_def (_hurd_self_sigstate)
 libc_hidden_def (_hurd_sigstate_is_global_rcv)
-libc_hidden_def (_hurd_sigstate_lock)
-libc_hidden_def (_hurd_sigstate_unlock)
 #endif
 #endif

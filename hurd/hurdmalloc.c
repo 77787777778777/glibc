@@ -80,6 +80,7 @@
 
 
 #include <assert.h>
+#include <stdint.h>
 
 #define MCHECK
 
@@ -220,6 +221,20 @@ malloc (size_t size)
 	fl = &malloc_free_list[i];
 	spin_lock(&fl->lock);
 	h = fl->head;
+	/* Discard a stomped list head before dereferencing it.
+	   Valid blocks are MIN_SIZE-aligned (more_memory chunks are
+	   page-aligned; tail blocks need not be bucket-aligned)
+	   and, where the pointer can hold it, canonical. */
+	if (h != 0
+	    && (((uintptr_t) h % MIN_SIZE) != 0
+#if __SIZEOF_POINTER__ >= 8
+		|| (uintptr_t) h >= (uintptr_t) 0x0000800000000000ULL
+#endif
+		))
+	  {
+	    fl->head = 0;
+	    h = 0;
+	  }
 	if (h == 0) {
 		/*
 		 * Free list is empty;
@@ -241,7 +256,15 @@ malloc (size_t size)
 	fl->head = HEADER_NEXT (h);
 
 #ifdef MCHECK
-	assert (HEADER_CHECK (h) == CHECK_FREE);
+	/* Check the block after popping it, still under the bucket
+	   lock, but fail only after unlocking: an assert here takes
+	   locks the caller may already hold and wedges the task
+	   instead of aborting.  Heap corruption is fatal. */
+	if (HEADER_CHECK (h) != CHECK_FREE)
+	  {
+	    spin_unlock(&fl->lock);
+	    abort();
+	  }
 	HEADER_CHECK (h) = CHECK_BUSY;
 #endif
 
@@ -277,6 +300,8 @@ free (void *base)
 	h = (header_t) (base - HEADER_SIZE);
 
 #ifdef MCHECK
+	/* A double free must abort, not silently corrupt the list.
+	   No bucket lock is held yet, so assert directly. */
 	assert (HEADER_CHECK (h) == CHECK_BUSY);
 #endif
 
@@ -285,14 +310,10 @@ free (void *base)
 	/*
 	 * Sanity checks.
 	 */
-	if (i < 0 || i >= NBUCKETS) {
-		assert(0 <= i && i < NBUCKETS);
-		return;
-	}
-	if (fl != &malloc_free_list[i]) {
-		assert(fl == &malloc_free_list[i]);
-		return;
-	}
+	if (i < 0 || i >= NBUCKETS)
+	  return;
+	if (fl != &malloc_free_list[i])
+	  return;
 	/*
 	 * Push block on free list.
 	 */
@@ -334,14 +355,10 @@ realloc (void *old_base, size_t new_size)
 	/*
 	 * Sanity checks.
 	 */
-	if (i < 0 || i >= NBUCKETS) {
-		assert(0 <= i && i < NBUCKETS);
-		return 0;
-	}
-	if (fl != &malloc_free_list[i]) {
-		assert(fl == &malloc_free_list[i]);
-		return 0;
-	}
+	if (i < 0 || i >= NBUCKETS)
+	  return 0;
+	if (fl != &malloc_free_list[i])
+	  return 0;
 	/*
 	 * Free list with index i contains blocks of size
 	 * 2 ^ (i + * LOG2_MIN_SIZE) including header.

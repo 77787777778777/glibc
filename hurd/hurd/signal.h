@@ -111,6 +111,24 @@ struct hurd_sigstate
     /* These are locked normally.  */
     int cancel;			/* Flag set by hurd_thread_cancel.  */
     void (*cancel_hook) (void);	/* Called on cancellation.  */
+
+    /* Thread holding this ss's wrapper lock, recorded by the
+       wrappers in hurdsig.c only while ss->lock is held.  The
+       catch-exc loser path and delete force-clear use it with
+       lock_global_held below to attribute a stranded global
+       lock to the thread that held the wrapper. */
+    mach_port_t debug_owner;
+    /* Nonzero while this sigstate's wrapper lock holds the global
+       sigstate lock; set under ss->lock by the outermost wrapper
+       lock on this ss, cleared under ss->lock by its outermost
+       unlock or by the catch-exc loser / delete force-clear.
+       Permanent recovery attribution (see _hurd_sigstate_lock):
+       unlike debug_owner it survives nested unlocks. */
+    unsigned int lock_global_held;
+    /* Thread holding the process-wide global sigstate lock through
+       this ss (the global lock's owner record), for the same
+       recovery paths.  Written only under ss->lock. */
+    mach_port_t global_owner;
   };
 
 /* Linked list of states of all threads whose state has been asked for.  */
@@ -135,6 +153,14 @@ extern struct hurd_sigstate *_hurd_self_sigstate (void)
 /* Process-wide signal state.  */
 
 extern struct hurd_sigstate *_hurd_global_sigstate;
+/* Nesting depth of the signal thread's wrapper global-lock
+   holdings, defined in hurdsig.c.  Only the signal thread reads
+   or writes it (guarded by a _hurd_msgport_thread identity check
+   in the wrappers): it re-enters wrapper-locked sections
+   (critical-section unlock inside HURD_PORT_USE during
+   post_signal) while an outer post already holds the global
+   lock, and re-taking it would self-deadlock.  */
+extern int _hurdsig_global_lock_depth;
 
 /* Mark the given thread as a process-wide signal receiver.  */
 

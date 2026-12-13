@@ -58,6 +58,10 @@ struct hurd_sigstate *_hurd_sigstates;
 
 /* Sigstate for the task-global signals.  */
 struct hurd_sigstate *_hurd_global_sigstate;
+/* Nesting depth of the signal thread's wrapper global-lock
+   holdings; see hurd/signal.h.  Written only by the signal
+   thread (the wrappers check _hurd_msgport_thread first).  */
+int _hurdsig_global_lock_depth;
 
 /* Timeout for RPC's after interrupt_operation. */
 mach_msg_timeout_t _hurd_interrupted_rpc_timeout = 60000;
@@ -79,66 +83,118 @@ struct hurd_sigstate *
 _hurd_thread_sigstate (thread_t thread)
 {
   struct hurd_sigstate *ss;
+
   __mutex_lock (&_hurd_siglock);
   for (ss = _hurd_sigstates; ss != NULL; ss = ss->next)
     if (ss->thread == thread)
-       break;
-  if (ss == NULL)
-    {
-      ss = malloc (sizeof (*ss));
-      if (ss == NULL)
-	__libc_fatal ("hurd: Can't allocate sigstate\n");
-      __spin_lock_init (&ss->critical_section_lock);
-      __spin_lock_init (&ss->lock);
-      ss->thread = thread;
-
-      /* Initialize default state.  */
-      __sigemptyset (&ss->blocked);
-      __sigemptyset (&ss->pending);
-      memset (&ss->sigaltstack, 0, sizeof (ss->sigaltstack));
-      ss->sigaltstack.ss_flags |= SS_DISABLE;
-      ss->preemptors = NULL;
-      ss->suspended = MACH_PORT_NULL;
-      ss->intr_port = MACH_PORT_NULL;
-      ss->context = NULL;
-      ss->active_resources = NULL;
-      ss->cancel = 0;
-      ss->cancel_hook = NULL;
-
-      if (thread == MACH_PORT_NULL)
-	{
-	  /* Process-wide sigstate, use the system defaults.  */
-	  default_sigaction (ss->actions);
-
-	  /* The global sigstate is not added to the _hurd_sigstates list.
-	     It is created with _hurd_thread_sigstate (MACH_PORT_NULL)
-	     but should be accessed through _hurd_global_sigstate.  */
-	}
-      else
-	{
-	  error_t err;
-
-	  /* Use the global actions as a default for new threads.  */
-	  struct hurd_sigstate *s = _hurd_global_sigstate;
-	  if (s)
-	    {
-	      __spin_lock (&s->lock);
-	      memcpy (ss->actions, s->actions, sizeof (s->actions));
-	      __spin_unlock (&s->lock);
-	    }
-	  else
-	    default_sigaction (ss->actions);
-
-	  ss->next = _hurd_sigstates;
-	  _hurd_sigstates = ss;
-
-	  err = __mach_port_mod_refs (__mach_task_self (), thread,
-				      MACH_PORT_RIGHT_SEND, 1);
-	  if (err)
-	    __libc_fatal ("hurd: Can't add reference on Mach thread\n");
-	}
-    }
+      break;
   __mutex_unlock (&_hurd_siglock);
+  if (ss != NULL)
+    return ss;
+
+  /* Allocate and initialize outside _hurd_siglock: malloc can
+     fault (vm_allocate first touch), and exception delivery for
+     the fault needs this lock to create the faulting thread's
+     sigstate, so holding it across malloc deadlocks the process
+     (observed: siglock stranded with all waiters parked, head
+     sigstate page faulted out).  A concurrent creator for the
+     same thread may link first meanwhile; the rescan below drops
+     our redundant copy. */
+  ss = malloc (sizeof (*ss));
+  if (ss == NULL)
+    __libc_fatal ("hurd: Can't allocate sigstate\n");
+  __spin_lock_init (&ss->critical_section_lock);
+  __spin_lock_init (&ss->lock);
+  ss->thread = thread;
+  ss->next = NULL;
+
+  /* Initialize default state.  */
+  __sigemptyset (&ss->blocked);
+  __sigemptyset (&ss->pending);
+  memset (&ss->sigaltstack, 0, sizeof (ss->sigaltstack));
+  ss->sigaltstack.ss_flags |= SS_DISABLE;
+  ss->preemptors = NULL;
+  ss->suspended = MACH_PORT_NULL;
+  ss->intr_port = MACH_PORT_NULL;
+  ss->context = NULL;
+  ss->active_resources = NULL;
+  ss->cancel = 0;
+  ss->cancel_hook = NULL;
+  ss->debug_owner = MACH_PORT_NULL;
+  ss->lock_global_held = 0;
+  ss->global_owner = MACH_PORT_NULL;
+
+  /* Take the thread send reference before publishing SS: finders
+     touch SS without _hurd_siglock, so a racing delete must not
+     free SS or deallocate the port first (the creator would then
+     reference a dead/reused name).  The process-wide sigstate
+     (thread == NULL) takes no reference.  */
+  if (thread != MACH_PORT_NULL)
+    {
+      error_t err = __mach_port_mod_refs (__mach_task_self (), thread,
+					  MACH_PORT_RIGHT_SEND, 1);
+      if (err)
+	__libc_fatal ("hurd: Can't add reference on Mach thread\n");
+    }
+
+  if (thread == MACH_PORT_NULL)
+    {
+      /* Process-wide sigstate, use the system defaults.  */
+      default_sigaction (ss->actions);
+      return ss;
+    }
+
+  /* Use the global actions as a default for new threads.  */
+  {
+    struct hurd_sigstate *s = _hurd_global_sigstate;
+    if (s)
+      {
+	/* Do not spin on the global lock while holding
+	   _hurd_siglock: the signal thread holds the global
+	   lock for the whole of a post and needs _hurd_siglock
+	   inside it (global preemptor check), so blocking here
+	   on the global lock with siglock held deadlocks the
+	   process (ABBA).  Drop siglock while spinning on the
+	   global lock, then rescan: a concurrent creator for
+	   the same thread may have linked its sigstate
+	   meanwhile, in which case ours is redundant.  */
+	__spin_lock (&s->lock);
+	__mutex_lock (&_hurd_siglock);
+	for (struct hurd_sigstate *e = _hurd_sigstates; e != NULL;
+	     e = e->next)
+	  if (e->thread == thread)
+	    {
+	      __spin_unlock (&s->lock);
+	      __mutex_unlock (&_hurd_siglock);
+	      __mach_port_deallocate (__mach_task_self (), thread);
+	      free (ss);
+	      return e;
+	    }
+	memcpy (ss->actions, s->actions, sizeof (s->actions));
+	ss->next = _hurd_sigstates;
+	_hurd_sigstates = ss;
+	__mutex_unlock (&_hurd_siglock);
+	__spin_unlock (&s->lock);
+      }
+    else
+      {
+	default_sigaction (ss->actions);
+	__mutex_lock (&_hurd_siglock);
+	for (struct hurd_sigstate *e = _hurd_sigstates; e != NULL;
+	     e = e->next)
+	  if (e->thread == thread)
+	    {
+	      __mutex_unlock (&_hurd_siglock);
+	      __mach_port_deallocate (__mach_task_self (), thread);
+	      free (ss);
+	      return e;
+	    }
+	ss->next = _hurd_sigstates;
+	_hurd_sigstates = ss;
+	__mutex_unlock (&_hurd_siglock);
+      }
+  }
+
   return ss;
 }
 libc_hidden_def (_hurd_thread_sigstate)
@@ -162,6 +218,64 @@ _hurd_sigstate_delete (thread_t thread)
   __mutex_unlock (&_hurd_siglock);
   if (ss)
     {
+      /* The dying thread may still hold SS->lock (cancelled or
+	 longjmped out of a handler): freeing SS would strand every
+	 waiter, and one stranded lock wedges all exception replies.
+	 Force-clear only when the dying thread is the holder (see
+	 below); a force-cleared SS is leaked, not freed, since a
+	 woken waiter dereferences it next.  SS is unlinked, so no
+	 new locker can appear, and the receiver scan holds
+	 _hurd_siglock, so it cannot touch SS concurrently. */
+      int forced = 0;
+      /* Only force-clear when the dying thread is the holder:
+	 debug_owner names the ss->lock holder (recorded under the
+	 lock).  A locked word alone does not prove that -- the
+	 signal thread holds a victim ss->lock for a whole post, and
+	 force-unlocking it mid-post (observed: bootstrap ext2fs
+	 dying under the signal thread's post) lets a second locker
+	 in concurrently and corrupts the post.  When another thread
+	 holds the lock, leak SS without touching the locks: the
+	 holder unlocks normally and any waiter then proceeds on
+	 the leaked allocation. */
+      if (__spin_lock_locked (&ss->lock) && ss->debug_owner == thread)
+	{
+	  mach_port_t dying_global_owner = ss->global_owner;
+	  unsigned int dying_lgh = ss->lock_global_held;
+	  forced = 1;
+	  __spin_unlock (&ss->critical_section_lock);
+	  __spin_unlock (&ss->lock);
+
+	  /* Dying thread may have held its WRAPPER lock (global +
+	     own) when cancelled out of the section, stranding the
+	     global lock.  Clear only when global_owner proves it
+	     the holder (recorded under ss->lock): clearing on
+	     lock_global_held alone could free a live thread's lock.
+	     Snapshot predates the force-unlock above, so no woken
+	     waiter can have rewritten the records yet.  */
+	  if ((dying_global_owner == thread
+	       || (dying_global_owner == MACH_PORT_NULL && dying_lgh
+		   && ss->debug_owner == thread))
+	      && _hurd_global_sigstate != NULL
+	      && __spin_lock_locked (&_hurd_global_sigstate->lock))
+	    {
+	      ss->lock_global_held = 0;
+	      ss->global_owner = MACH_PORT_NULL;
+	      ss->debug_owner = MACH_PORT_NULL;
+	      __spin_unlock (&_hurd_global_sigstate->lock);
+	    }
+	}
+
+      if (forced || __spin_lock_locked (&ss->lock))
+	/* Leaked deliberately (see above): waiters woken by the
+	   force-unlock, or the live holder itself, may still
+	   dereference SS and its thread ref.  Accepted trade-off:
+	   one sigstate (a few KiB) per abandonment event; recycling
+	   is unsafe without refcounting every lock entry (the
+	   receiver scan holds victim pointers across siglock
+	   release), so growth is bounded by abandonment rate, not
+	   by thread churn. */
+	return;
+
       if (ss->thread != MACH_PORT_NULL)
 	__mach_port_deallocate (__mach_task_self (), ss->thread);
 
@@ -178,6 +292,154 @@ _hurd_sigstate_set_global_rcv (struct hurd_sigstate *ss)
   ss->actions[0].sa_handler = SIG_IGN;
 }
 libc_hidden_def (_hurd_sigstate_set_global_rcv)
+
+/* Thread identity for the wrapper's owner records, without a port
+   right: __mach_thread_self() takes a send uref per call (a trap),
+   which the wrappers previously leaked on every lock/unlock until
+   urefs saturated and copyout failed.  The TLS sigstate's thread
+   port is cached, but reading it here would recurse into
+   sigstate creation before TLS is ready, so fall back to the trap
+   and drop the reference there.  Only ever stored under ss->lock:
+   a pre-lock store races every contender and falsifies the
+   holder's record. */
+static thread_t
+sigstate_self_thread (void)
+{
+  struct hurd_sigstate *self_ss;
+  /* Pre-TLS, THREAD_SELF itself is not valid yet; take the trap
+     fallback rather than dereferencing a null TCB. */
+  if (__LIBC_NO_TLS ())
+    {
+      thread_t self = __mach_thread_self ();
+      __mach_port_deallocate (__mach_task_self (), self);
+      return self;
+    }
+  self_ss = THREAD_GETMEM (THREAD_SELF, _hurd_sigstate);
+  if (self_ss != NULL)
+    return self_ss->thread;
+  {
+    /* No sigstate yet: cache one trap name for this thread's
+       lifetime (one uref, never freed).  Minting and dropping a
+       name per call lets it be recycled for an unrelated port,
+       so records from different calls could disagree about the
+       same thread.  The cached name still differs from the
+       stored kernel_thread name: attribution here is
+       self-consistent only, never a false owner.  */
+    static __thread thread_t cached_self;
+
+    if (cached_self == MACH_PORT_NULL)
+      cached_self = __mach_thread_self ();
+    return cached_self;
+  }
+}
+
+/* Lock/unlock a hurd_sigstate structure.  If the accessors below require
+   it, the global sigstate will be locked as well.  The wrappers record
+   the acquiring thread in ss->debug_owner: the catch-exc loser path
+   and _hurd_sigstate_delete rely on it to attribute a stranded global
+   lock to the faulting/dying thread that held the wrapper, so the
+   owner field is permanent recovery state, not diagnostics.  */
+void
+_hurd_sigstate_lock (struct hurd_sigstate *ss)
+{
+  /* Whether this call took the global lock.  Only the outermost
+     taker may claim it on ss below; nested signal-thread levels
+     must not, or recovery could free the outer hold early. */
+  int took_global = 0;
+
+  if (_hurd_sigstate_is_global_rcv (ss))
+    {
+      /* The signal thread re-enters wrapper-locked sections while
+	 an outer post already holds the global lock on this same
+	 thread (critical-section unlock inside HURD_PORT_USE during
+	 post_signal's dostop/corefile RPCs).  Re-taking the global
+	 lock there self-deadlocks: the holder is the caller.  Track
+	 the signal thread's nesting depth and take the global lock
+	 only at its outermost level. */
+      thread_t self = sigstate_self_thread ();
+
+      if (self == _hurd_msgport_thread && _hurdsig_global_lock_depth > 0)
+	_hurdsig_global_lock_depth++;
+      else
+	{
+	  __spin_lock (&_hurd_global_sigstate->lock);
+	  took_global = 1;
+	  /* Mark under ss->lock below: until then a thread dying
+	     here holds the global lock with no record, which the
+	     recovery paths cannot attribute; the window is a
+	     lock acquisition, not a faultable region, and the
+	     cancel gate defers warps that would strand it. */
+	  if (self == _hurd_msgport_thread)
+	    _hurdsig_global_lock_depth = 1;
+	}
+    }
+  __spin_lock (&ss->lock);
+  {
+    /* Record ownership only with ss->lock held, where no other
+       locker can overwrite it.  Claim the global lock on this ss
+       only if this call took it and no holder is recorded yet. */
+    thread_t self = sigstate_self_thread ();
+    ss->debug_owner = self;
+    if (took_global
+	&& ss->lock_global_held == 0
+	&& ss->global_owner == MACH_PORT_NULL)
+      {
+	ss->lock_global_held = 1;
+	ss->global_owner = self;
+      }
+  }
+}
+libc_hidden_def (_hurd_sigstate_lock)
+
+void
+_hurd_sigstate_unlock (struct hurd_sigstate *ss)
+{
+  thread_t self = sigstate_self_thread ();
+  int nested = 0;
+  int release_global = 0;
+
+  /* Decide under ss->lock, while debug_owner/lock_global_held
+     still name this locker: afterwards a new locker can take
+     ss->lock and rewrite the records, and clearing them then
+     would falsify its ownership (fatal-path self-hold proofs
+     would false-negative into the deadlocking slow path). */
+  if (_hurd_sigstate_is_global_rcv (ss))
+    {
+      /* Pair with _hurd_sigstate_lock.  Only the level that took
+	 the global lock releases it; nested signal-thread levels
+	 record nothing (attribution stays intact until the real
+	 release).  A force-cleared holder (lock_global_held == 0)
+	 must not unlock a second time.  */
+      if (self == _hurd_msgport_thread && _hurdsig_global_lock_depth > 1)
+	nested = 1;
+      else if (ss->lock_global_held)
+	release_global = 1;
+    }
+
+  if (!nested)
+    {
+      /* Clear before releasing either lock, so recovery never
+	 sees a held-but-unowned lock.  Non-receiver ss->lock only:
+	 debug_owner names this locker until here. */
+      ss->debug_owner = MACH_PORT_NULL;
+      if (release_global)
+	{
+	  ss->lock_global_held = 0;
+	  ss->global_owner = MACH_PORT_NULL;
+	}
+    }
+  __spin_unlock (&ss->lock);
+
+  if (nested)
+    _hurdsig_global_lock_depth--;
+  else if (release_global)
+    {
+      if (self == _hurd_msgport_thread)
+	_hurdsig_global_lock_depth = 0;
+      __spin_unlock (&_hurd_global_sigstate->lock);
+    }
+}
+libc_hidden_def (_hurd_sigstate_unlock)
 
 /* Retrieve a thread's full set of pending signals, including the global
    ones if appropriate.  SS must be locked.  */
@@ -665,7 +927,14 @@ post_signal (struct hurd_sigstate *ss,
 		   __mutex_lock (&_hurd_siglock);
 		   __proc_dostop (port, _hurd_msgport_thread);
 		   __mutex_unlock (&_hurd_siglock);
+		   /* Drop SS->lock across the reply waits (up to 60s
+		      per thread): all threads are stopped, so SS is
+		      quiescent meanwhile; holding it would wedge
+		      every user of this sigstate for the whole stop.
+		      Callers re-acquire on return.  */
+		   _hurd_sigstate_unlock (ss);
 		   abort_all_rpcs (signo, &thread_state, 1);
+		   _hurd_sigstate_lock (ss);
 		   reply ();
 		   __proc_mark_stop (port, signo, detail->code);
 		 }));
@@ -730,29 +999,65 @@ post_signal (struct hurd_sigstate *ss,
 
   _hurd_sigstate_lock (ss);
 
-  /* If this is a global signal, try to find a thread ready to accept
-     it right away.  This is especially important for untraced signals,
-     since going through the global pending mask would de-untrace them.  */
+  /* Global signal: find a thread ready to accept it now (matters
+     for untraced signals; the pending mask would de-untrace them).
+     Select with trylocks, then convert to the wrapper invariant
+     ("locked means wrapper-locked") so the next lock/unlock
+     pairing on the receiver cannot wedge.  The scan never
+     blocks: locked receivers are skipped, delivery deferred.  */
   if (ss->thread == MACH_PORT_NULL)
   {
-    struct hurd_sigstate *rss;
+    struct hurd_sigstate *rss = NULL;
 
     __mutex_lock (&_hurd_siglock);
-    for (rss = _hurd_sigstates; rss != NULL; rss = rss->next)
+    for (struct hurd_sigstate *cand = _hurd_sigstates; cand != NULL;
+	 cand = cand->next)
       {
-	if (! _hurd_sigstate_is_global_rcv (rss))
+	if (! _hurd_sigstate_is_global_rcv (cand))
 	  continue;
 
-	/* The global sigstate is already locked.  */
-	__spin_lock (&rss->lock);
-	if (! __sigismember (&rss->blocked, signo))
+	/* The global lock is taken by the wrapper for every receiver,
+	   so try it first; never block on a possibly stranded lock
+	   (a thread can die or longjmp away holding it, and blocking
+	   the signal thread here would strand every exception reply).
+	   Skipping a locked receiver only defers its pending signals
+	   to a later poll, which is harmless.  */
+	if (! __spin_try_lock (&_hurd_global_sigstate->lock))
+	  continue;
+	if (! __spin_try_lock (&cand->lock))
 	  {
-	    ss = rss;
+	    __spin_unlock (&_hurd_global_sigstate->lock);
+	    continue;
+	  }
+	if (! __sigismember (&cand->blocked, signo))
+	  {
+	    rss = cand;
 	    break;
 	  }
+	__spin_unlock (&cand->lock);
+	__spin_unlock (&_hurd_global_sigstate->lock);
+      }
+    if (rss != NULL)
+      {
 	__spin_unlock (&rss->lock);
+	__spin_unlock (&_hurd_global_sigstate->lock);
       }
     __mutex_unlock (&_hurd_siglock);
+
+    if (rss != NULL)
+      {
+	/* Convert the held trylocks (global + rss->lock) to the
+	   wrapper invariant instead of unlocking and re-blocking,
+	   which could park on a lock stranded after selection.
+	   Both locks are held continuously, so no other thread can
+	   win rss in between.  Drop only the process-wide ss lock. */
+	_hurd_sigstate_unlock (ss);
+	ss = rss;
+	ss->debug_owner = _hurd_msgport_thread;
+	ss->lock_global_held = 1;
+	ss->global_owner = _hurd_msgport_thread;
+	_hurdsig_global_lock_depth = 1;
+      }
   }
 
   /* We want the preemptors to be able to update the blocking mask
@@ -974,24 +1279,64 @@ post_signal (struct hurd_sigstate *ss,
 
     case term:			/* Time to die.  */
     case core:			/* And leave a rotting corpse.  */
-      /* Have the proc server stop all other threads in our task.  */
-      err = __USEPORT (PROC, __proc_dostop (port, _hurd_msgport_thread));
-      assert_perror (err);
-      /* No more user instructions will be executed.
-	 The signal can now be considered delivered.  */
-      reply ();
-      /* Abort all server operations now in progress.  */
+      /* Write the core file before stopping the other threads.
+	 write_corefile performs filesystem RPCs (crash-server
+	 lookup, mkfile, link) that cannot complete once every
+	 thread but this one is suspended: when the filesystem
+	 serving CRDIR is this very task (a filesystem server
+	 dumping core) or another stopped task, the dir_lookup
+	 waits forever for a receiver that dostop suspended.
+	 The dump is best-effort diagnostics, so capturing it
+	 while the task still runs beats deadlocking the exit
+	 path.  External servers (proc, crash server) are
+	 unaffected by the reordering.  */
+      {
+	int core_status = 0;
+	if (act == core)
+	  {
+	    /* Drop SS->lock (and with it the global lock) across
+	       the dump: pool threads finishing any HURD_PORT_USE
+	       RPC wrapper-lock the global sigstate in their
+	       critical-section unlock, so holding it here would
+	       starve the very threads that must serve the
+	       corefile lookups above (the same reason abort_all
+	       below drops the lock).  The victim is parked in
+	       exception delivery and only this thread posts to
+	       SS, so nothing can take SS->lock meaningfully
+	       meanwhile; relock before dostop.  */
+	    _hurd_sigstate_unlock (ss);
+	    core_status = write_corefile (signo, detail);
+	    _hurd_sigstate_lock (ss);
+	  }
+
+	/* Have the proc server stop all other threads in our task.  */
+	err = __USEPORT (PROC, __proc_dostop (port, _hurd_msgport_thread));
+	assert_perror (err);
+	/* No more user instructions will be executed.
+	   The signal can now be considered delivered.  */
+	reply ();
+      /* Abort all server operations now in progress.  Drop SS->lock
+	 first: abort_all_rpcs waits up to _hurd_interrupted_rpc_timeout
+	 (60s) per thread for replies that suspended threads cannot
+	 produce, and holding the receiver lock across that wait wedges
+	 every thread that touches this sigstate -- with ~50 threads
+	 the signal thread parks for most of an hour, indistinguishable
+	 from a dead process.  The lock protects nothing here: all
+	 other threads are stopped, we never unlock-and-return on this
+	 path, and _hurd_exit terminates the task. */
+      _hurd_sigstate_unlock (ss);
       abort_all_rpcs (signo, &thread_state, 0);
 
       {
 	int status = W_EXITCODE (0, signo);
-	/* Do a core dump if desired.  Only set the wait status bit saying we
-	   in fact dumped core if the operation was actually successful.  */
-	if (act == core && write_corefile (signo, detail))
+	/* The core dump was already written above (before
+	   dostop); only set the wait status bit if it succeeded.  */
+	if (core_status)
 	  status |= WCOREFLAG;
 	/* Tell proc how we died and then stick the saber in the gut.  */
 	_hurd_exit (status);
 	/* NOTREACHED */
+      }
       }
 
     case handle:
@@ -1001,6 +1346,15 @@ post_signal (struct hurd_sigstate *ss,
 	int wait_for_reply, state_changed;
 
 	assert (ss->thread != MACH_PORT_NULL);
+
+	/* Everything below runs with SS->lock held and touches the
+	   victim's stack/registers/TLS, with each access individually
+	   fault-guarded: a fault elsewhere would re-enter delivery
+	   to this thread and block on the receiver lock it holds.
+	   An outer catch cannot work (single-global preemptor/env:
+	   an inner catch disarms it, and a retreat-resume would
+	   re-run a half-set-up victim).  Fatal setup faults convert
+	   to SIGILL via sigbomb below.  */
 
 	/* Stop the thread and abort its pending RPC operations.  */
 	if (! ss_suspended)
@@ -1272,6 +1626,22 @@ _hurd_internal_post_signal (struct hurd_sigstate *ss,
       if (err != MACH_SEND_INVALID_DEST) /* Ignore dead reply port.  */
 	assert_perror (err);
     }
+
+  /* A poll (signo 0) must never block the signal thread on the
+     global lock: the poller may hold the wrapper lock itself
+     while awaiting this reply (e.g. kill() holding the proc port
+     wrapper across msg_sig_post), which deadlocks.  Reply early:
+     pending signals stay pending and the pass below delivers
+     them once the holder releases in response to the reply.
+     The scan trylocks and skips locked receivers, so no poll
+     is needed to retry a skipped receiver; its holder posts
+     again on unlock.  Non-poll posts keep reply-after-delivery
+     synchronization. */
+  if (signo == 0 && reply_port != MACH_PORT_NULL
+      && _hurd_global_sigstate != NULL
+      && __spin_lock_locked (&_hurd_global_sigstate->lock)
+      && _hurdsig_global_lock_depth == 0)
+    reply ();
 
   ss = post_signal (ss, signo, detail, untraced, reply);
   if (! ss)

@@ -74,9 +74,37 @@ _S_catch_exception_raise (mach_port_t port,
 	 no code should do anything that can fault while holding the
 	 sigstate lock.  */
 
-      __spin_unlock (&ss->critical_section_lock);
-      ss->context = NULL;
-      __spin_unlock (&ss->lock);
+      /* Snapshot the wrapper records before force-unlocking:
+	 ss->lock is released below, after which a waiter can take
+	 it and rewrite the records.  The faulting thread is parked
+	 in exception delivery and cannot run or unlock until we
+	 reply, so anything it still owns is stranded. */
+      {
+	mach_port_t faulting_global_owner = ss->global_owner;
+	unsigned int faulting_lgh = ss->lock_global_held;
+	__spin_unlock (&ss->critical_section_lock);
+	ss->context = NULL;
+	__spin_unlock (&ss->lock);
+
+	/* Clear the global lock only when the faulting thread is
+	   provably its holder (global_owner == thread, recorded
+	   under ss->lock by the wrapper).  The NULL-owner fallback
+	   covers global acquired but the recording store interrupted;
+	   that warp is deferred by hurd_thread_cancel's debug_owner
+	   test.  Clearing on lock_global_held alone would free a
+	   live holder's lock; not clearing wedges the signal thread.  */
+	if ((faulting_global_owner == thread
+	     || (faulting_global_owner == MACH_PORT_NULL
+		 && faulting_lgh
+		 && ss->debug_owner == thread))
+	    && __spin_lock_locked (&_hurd_global_sigstate->lock))
+	  {
+	    ss->lock_global_held = 0;
+	    ss->global_owner = MACH_PORT_NULL;
+	    ss->debug_owner = MACH_PORT_NULL;
+	    __spin_unlock (&_hurd_global_sigstate->lock);
+	  }
+      }
     }
 
   /* Post the signal.  */

@@ -41,6 +41,25 @@ __libc_sigaction (int sig, const struct sigaction *act,
 
   ss = _hurd_self_sigstate ();
 
+  /* Fatal paths (abort after a failed assert in a critical
+     section) reach sigaction with this thread already holding
+     the wrapper and critical-section locks; both spins below
+     would self-deadlock.  debug_owner is recorded only under
+     ss->lock, which is held here, so it still names the holder:
+     owner equality (or a NULL record from a saturated uref)
+     proves self-hold.  Update directly; the SIGCHLD notify on
+     the slow path is skipped on this abort-only path. */
+  if (__spin_lock_locked (&ss->lock)
+      && (ss->debug_owner == (mach_port_t) ss->thread
+	  || ss->debug_owner == MACH_PORT_NULL))
+    {
+      if (oact != NULL)
+	*oact = _hurd_sigstate_actions (ss) [sig];
+      if (act != NULL)
+	_hurd_sigstate_actions (ss) [sig] = a;
+      return 0;
+    }
+
   __spin_lock (&ss->critical_section_lock);
   _hurd_sigstate_lock (ss);
   old = _hurd_sigstate_actions (ss) [sig];

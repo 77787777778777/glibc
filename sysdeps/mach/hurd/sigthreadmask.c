@@ -39,6 +39,48 @@ __sigthreadmask (struct hurd_sigstate *ss, int how,
   /* We are not supposed to change the global blocked state */
   assert (ss != _hurd_global_sigstate);
 
+  /* Abort paths reach here with the wrapper already held by
+     this thread; re-locking would spin on the global lock it
+     owns.  debug_owner is recorded only under ss->lock, which
+     is held here: owner equality (or a NULL record from a
+     saturated uref) proves self-hold.  Update directly and
+     still post for newly unblocked pending signals. */
+  if (ss->lock_global_held
+      && (ss->debug_owner == (mach_port_t) ss->thread
+	  || ss->debug_owner == MACH_PORT_NULL)
+      && __spin_lock_locked (&ss->lock))
+    {
+      if (oset != NULL)
+	*oset = ss->blocked;
+      if (set != NULL)
+	{
+	  switch (how)
+	    {
+	    case SIG_BLOCK:
+	      __sigorset (&ss->blocked, &ss->blocked, &new);
+	      break;
+	    case SIG_UNBLOCK:
+	      ss->blocked &= ~new;
+	      break;
+	    case SIG_SETMASK:
+	      ss->blocked = new;
+	      break;
+	    default:
+	      return EINVAL;
+	    }
+	  ss->blocked &= ~_SIG_CANT_MASK;
+	}
+      if (clear_pending)
+	__sigemptyset (&ss->pending);
+      pending = _hurd_sigstate_pending (ss) & ~ss->blocked;
+      if (!__sigisemptyset (&pending))
+	/* Wake the signal thread for newly deliverable signals, as
+	   the slow path does below; on the abort path this is a
+	   harmless extra poll that finds the task dying. */
+	__msg_sig_post (_hurd_msgport, 0, 0, __mach_task_self ());
+      return 0;
+    }
+
   _hurd_sigstate_lock (ss);
 
   old = ss->blocked;

@@ -175,6 +175,7 @@ routines := \
   pt-setspecific \
   pt-setup \
   pt-sigmask \
+  pt-robust-exit \
   pt-sigstate \
   pt-sigstate-destroy \
   pt-sigstate-init \

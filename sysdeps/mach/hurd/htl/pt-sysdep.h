@@ -28,9 +28,15 @@
 /* The default stack size.  */
 #define PTHREAD_STACK_DEFAULT	(8 * 1024 * 1024)
 
+/* Robust-mutex list for this thread: singly linked through the
+   __pointer_aligned slot (__reserved) of each robust mutex it
+   holds; NULL-terminated, head is the most recently locked.
+   Thread-private to the owner: only the owner adds/removes, and
+   only __pthread_exit drains it, so no lock is needed. */
 #define PTHREAD_SYSDEP_MEMBERS \
   thread_t kernel_thread;      \
-  mach_msg_header_t wakeupmsg;
+  mach_msg_header_t wakeupmsg; \
+  void *robust_head;
 
 extern __thread struct __pthread *___pthread_self;
 libc_hidden_tls_proto (___pthread_self)

@@ -22,6 +22,37 @@
 /* Special ID used to signal an unrecoverable robust mutex. */
 #define NOTRECOVERABLE_ID   (1U << 31)
 
+/* Per-thread robust list linkage.  The __pointer_aligned slot
+   (the __reserved union) is otherwise unused; reuse it as the
+   singly linked next pointer while the robust mutex is held.
+   Owner-only access: the owner pushes on lock, removes on final
+   unlock, and __pthread_exit drains the list to mark any mutex
+   still held with LLL_DEAD_OWNER (see htl/pt-exit.c). */
+static inline void
+mtx_robust_add (struct __pthread *self, pthread_mutex_t *mtxp)
+{
+  mtxp->__pointer_aligned = self->robust_head;
+  self->robust_head = mtxp;
+}
+
+static inline void
+mtx_robust_remove (struct __pthread *self, pthread_mutex_t *mtxp)
+{
+  void **link = &self->robust_head;
+  void *node;
+
+  while ((node = *link) != NULL)
+    {
+      if (node == mtxp)
+	{
+	  *link = ((pthread_mutex_t *) node)->__pointer_aligned;
+	  ((pthread_mutex_t *) node)->__pointer_aligned = NULL;
+	  return;
+	}
+      link = &((pthread_mutex_t *) node)->__pointer_aligned;
+    }
+}
+
 /* Common path for robust mutexes. Assumes the variable 'ret'
  * is bound in the function this is called from. */
 #define ROBUST_LOCK(self, mtxp, cb, ...)   \
@@ -46,7 +77,13 @@
   if (ret == 0 || ret == EOWNERDEAD)   \
     {   \
       if (mtxp->__owner_id == NOTRECOVERABLE_ID)   \
-        ret = ENOTRECOVERABLE;   \
+        {   \
+          /* Acquired the word above; release it again, else the \
+             mutex stays locked with no owner thread. */   \
+          lll_robust_unlock (mtxp->__lock,   \
+                             mtxp->__flags & GSYNC_SHARED);   \
+          ret = ENOTRECOVERABLE;   \
+        }   \
       else   \
         {   \
           mtxp->__owner_id = self->thread;   \
@@ -56,6 +93,7 @@
               mtxp->__lock = mtxp->__lock | LLL_DEAD_OWNER;   \
               atomic_write_barrier ();   \
             }   \
+          mtx_robust_add (self, mtxp);   \
         }   \
     }   \
   (void)0

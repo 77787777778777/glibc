@@ -73,6 +73,9 @@ __pthread_thread_alloc (struct __pthread *thread)
   if (err)
     return err;
 
+  /* No robust mutexes held yet (see PTHREAD_SYSDEP_MEMBERS).  */
+  thread->robust_head = NULL;
+
   if (!do_create)
     {
       assert (__pthread_total == 0);

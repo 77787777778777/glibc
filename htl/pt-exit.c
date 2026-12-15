@@ -102,6 +102,10 @@ __pthread_exit (void *status)
       break;
     }
 
+  /* Mark robust mutexes still held by this thread dead-owner so
+     a waiter acquires with EOWNERDEAD instead of wedging. */
+  __pthread_robust_exit (self);
+
   /* Destroy any signal state.  */
   __pthread_sigstate_destroy (self);
 

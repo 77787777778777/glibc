@@ -27,6 +27,8 @@
 
 /* Send signal SIG to process number PID.  If PID is zero,
    send SIG to all processes in the current process's process group.
+   If PID is -1, send SIG to all processes the caller may signal
+   except process 1 and the caller itself (POSIX broadcast).
    If PID is < -1, send SIG to all processes in process group - PID.  */
 int
 __kill (pid_t pid, int sig)
@@ -121,24 +123,63 @@ __kill (pid_t pid, int sig)
 	delivered = 1;
     }
 
+  /* Return true if PID is one the proc server marks important (the
+     kernel task, startup, the default pagers, ...).  proc_getpgrppids
+     filters those out, so the legacy process-group broadcast never
+     signals them; the PID == -1 broadcast must skip them too, or it
+     kills the default pager and wedges the system.  */
+  int pid_is_important (pid_t pid)
+    {
+      mach_port_t pport;
+      boolean_t important = 0;
+
+      if (__proc_pid2proc (proc, pid, &pport) == 0)
+	{
+	  if (__proc_is_important (pport, &important) != 0)
+	    important = 0;
+	  __mach_port_deallocate (__mach_task_self (), pport);
+	}
+      return important != 0;
+    }
+
   proc = _hurd_port_get (&_hurd_ports[INIT_PORT_PROC], &ulink);
 
   if (pid <= 0)
     {
-      /* Send SIG to each process in pgrp (- PID).  */
+      /* Send SIG to each process in pgrp (- PID), or to all
+	 processes when PID is -1.  POSIX broadcast excludes
+	 process 1 and the caller, and important Hurd processes are
+	 left alone (see pid_is_important); permission failures on
+	 other processes (EPERM from proc) do not fail the call so
+	 long as some process was signaled, matching Linux behavior.  */
       pid_t pidbuf[10], *pids = pidbuf;
       mach_msg_type_number_t i, npids = sizeof (pidbuf) / sizeof (pidbuf[0]);
 
-      err = __proc_getpgrppids (proc, - pid, &pids, &npids);
+      if (pid == -1)
+	err = __proc_getallpids (proc, &pids, &npids);
+      else
+	err = __proc_getpgrppids (proc, -pid, &pids, &npids);
       if (!err)
 	{
+	  error_t first_eperm = 0;
 	  for (i = 0; i < npids; ++i)
 	    {
+	      if (pid == -1
+		  && (pids[i] == 1 || pids[i] == __getpid ()
+		      || pid_is_important (pids[i])))
+		continue;
 	      kill_pid (pids[i]);
-	      if (err == ESRCH)
-		/* The process died already.  Ignore it.  */
+	      if (err == EPERM && !first_eperm)
+		first_eperm = err;
+	      if (err == ESRCH || err == EPERM)
+		/* The process died already, or we may not signal it.  */
 		err = 0;
 	    }
+	  /* Nothing signaled but some process existed: report EPERM
+	     (POSIX) rather than ESRCH when permission was the only
+	     failure. */
+	  if (!delivered && first_eperm)
+	    err = first_eperm;
 	  if (pids != pidbuf)
 	    __vm_deallocate (__mach_task_self (),
 			     (vm_address_t) pids, npids * sizeof (pids[0]));

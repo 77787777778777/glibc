@@ -16,6 +16,7 @@
    <https://www.gnu.org/licenses/>.  */
 
 #include <stddef.h>
+#include <string.h>
 #include <errno.h>
 #include <sys/time.h>
 #include <time.h>
@@ -367,17 +368,18 @@ retry:
 static void
 fork_itimer (void)
 {
-  /* We must restart the itimer in the child.  */
-
-  struct itimerval it;
+  /* POSIX clears interval timers in the fork child: the child
+     must not inherit a pending (periodic) SIGALRM from the parent.
+     The itimer thread does not survive fork, so forget it and
+     zero the timer state; a later setitimer in the child creates
+     a fresh thread/port.  The itimer port right is inherited but
+     harmless: setitimer_locked reuses it for the new thread.  */
 
   __mutex_lock (&_hurd_siglock);
   __spin_lock (&_hurd_itimer_lock);
   _hurd_itimer_thread = MACH_PORT_NULL;
-  it = _hurd_itimerval;
-  it.it_value = it.it_interval;
-
-  setitimer_locked (&it, NULL);
+  _hurd_itimer_thread_suspended = 1;
+  memset (&_hurd_itimerval, 0, sizeof (_hurd_itimerval));
   __spin_unlock (&_hurd_itimer_lock);
   __mutex_unlock (&_hurd_siglock);
 

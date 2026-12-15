@@ -31,6 +31,7 @@
 #include <hurd.h>
 #include <hurd/id.h>
 #include <hurd/signal.h>
+#include <hurd/userlink.h>
 
 #include "hurdfault.h"
 #include "hurdmalloc.h"		/* XXX */
@@ -218,6 +219,103 @@ _hurd_sigstate_delete (thread_t thread)
   __mutex_unlock (&_hurd_siglock);
   if (ss)
     {
+      /* Unlink port resources the dying thread still lists.  A
+	 thread cancelled inside HURD_PORT_USE exits without
+	 _hurd_port_free, leaving its stack link in the port's users
+	 chain; the next _hurd_port_get then dereferences a dead
+	 stack slot.  Trampoline signal-frame links are unlinked
+	 but their sigreturn cleanups are not run: their stacks
+	 are gone with the thread and no code will unwind through
+	 them.  Cleanups are collected and run
+	 after unlocking, since they deallocate port rights and
+	 must not run under ss->lock.  If ss->lock is held (the
+	 dying thread died holding it), skip unlinking entirely;
+	 the recovery below handles that case. */
+      {
+	struct hurd_userlink *link;
+	extern void _hurdsig_longjmp_from_handler (void *, jmp_buf, int);
+	struct
+	{
+	  void (*fn) (void *, jmp_buf, int);
+	  void *data;
+	} *cleanups = NULL;
+	int ncleanups = 0;
+
+	if (__spin_try_lock (&ss->lock))
+	  {
+	    /* Collect cleanups for every unlinkable non-trampoline
+	       link first (allocation must not fault under ss->lock),
+	       then unlink all under the locks and run the cleanups
+	       after unlocking: nesting depth is unbounded, so no
+	       fixed cap (a cap that aborts converts a leak of one
+	       port right into a process crash).  The count is an
+	       upper bound: collected links are a subset (only those
+	       whose unlink reports dealloc), and both passes run
+	       under ss->lock where the thread chain is stable.  */
+	    int count = 0;
+	    for (link = ss->active_resources; link; link = link->thread.next)
+	      if (link->thread.prevp != NULL
+		  && link->cleanup != &_hurdsig_longjmp_from_handler)
+		count++;
+
+	    if (count > 0)
+	      {
+		cleanups = malloc (count * sizeof (*cleanups));
+		if (cleanups == NULL)
+		  __libc_fatal ("hurd: Can't allocate sigstate cleanups\n");
+	      }
+
+	    /* Unlink from the head; _hurd_userlink_unlink splices
+	       both chains itself, so call it before advancing.
+	       A link caught mid-link has no thread prevp yet;
+	       unlink would dereference NULL, so advance the head
+	       past such links without unlinking them.  Splice the
+	       resource chain under the port cell lock, matching
+	       _hurd_port_free: another thread may unlink the same
+	       chain concurrently.  Lock order ss->lock -> port lock
+	       is safe: no path takes a port lock then ss->lock
+	       (port users touch the thread chain only directly,
+	       under a critical section).  */
+	    while ((link = ss->active_resources) != NULL)
+	      {
+		int dealloc = 0;
+
+		if (link->thread.prevp == NULL)
+		  {
+		    ss->active_resources = link->thread.next;
+		    if (link->thread.next)
+		      link->thread.next->thread.prevp
+			= &ss->active_resources;
+		    continue;
+		  }
+
+		if (link->port != NULL)
+		  __spin_lock (&link->port->lock);
+		/* Unlink trampoline links too (resource chain empty,
+		   splice is a no-op there) but never collect their
+		   sigreturn cleanups: the dying thread's frame is
+		   gone, and skipping the unlink would spin forever
+		   on a trampoline head.  */
+		dealloc = _hurd_userlink_unlink (link);
+		if (link->port != NULL)
+		  __spin_unlock (&link->port->lock);
+
+		if (dealloc && link->cleanup
+		    && link->cleanup != &_hurdsig_longjmp_from_handler)
+		  {
+		    cleanups[ncleanups].fn = link->cleanup;
+		    cleanups[ncleanups].data = link->cleanup_data;
+		    ncleanups++;
+		  }
+	      }
+	    __spin_unlock (&ss->lock);
+
+	    for (int i = 0; i < ncleanups; i++)
+	      (*cleanups[i].fn) (cleanups[i].data, NULL, 0);
+	    free (cleanups);
+	  }
+      }
+
       /* The dying thread may still hold SS->lock (cancelled or
 	 longjmped out of a handler): freeing SS would strand every
 	 waiter, and one stranded lock wedges all exception replies.

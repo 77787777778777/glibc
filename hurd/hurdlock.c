@@ -146,7 +146,11 @@ __lll_robust_lock (void *ptr, int flags)
       val = *iptr;
       if (!val && atomic_compare_and_exchange_bool_acq (iptr, id, 0) == 0)
         return 0;
-      else if (val && !valid_pid (val & LLL_OWNER_MASK))
+      /* Owner dead: either the owning process is gone, or the
+	 owning thread exited and marked LLL_DEAD_OWNER (same-process
+	 owner death leaves a valid PID, so check the bit too).  */
+      else if (val && ((val & LLL_DEAD_OWNER)
+		       || !valid_pid (val & LLL_OWNER_MASK)))
         {
           if (atomic_compare_and_exchange_bool_acq (iptr, id, val) == 0)
             return EOWNERDEAD;
@@ -188,7 +192,8 @@ __lll_robust_abstimed_lock (void *ptr,
       val = *iptr;
       if (!val && atomic_compare_and_exchange_bool_acq (iptr, id, 0) == 0)
         return 0;
-      else if (val && !valid_pid (val & LLL_OWNER_MASK))
+      else if (val && ((val & LLL_DEAD_OWNER)
+		       || !valid_pid (val & LLL_OWNER_MASK)))
         {
           if (atomic_compare_and_exchange_bool_acq (iptr, id, val) == 0)
             return EOWNERDEAD;
@@ -223,7 +228,7 @@ __lll_robust_trylock (void *ptr)
       if (atomic_compare_and_exchange_bool_acq (iptr, id, 0) == 0)
         return 0;
     }
-  else if (!valid_pid (val & LLL_OWNER_MASK)
+  else if (((val & LLL_DEAD_OWNER) || !valid_pid (val & LLL_OWNER_MASK))
            && atomic_compare_and_exchange_bool_acq (iptr, id, val) == 0)
     return EOWNERDEAD;
 

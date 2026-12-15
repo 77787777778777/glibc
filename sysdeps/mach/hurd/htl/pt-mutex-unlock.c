@@ -76,6 +76,7 @@ __pthread_mutex_unlock (pthread_mutex_t *mtxp)
 	   * state, mark it as irrecoverable. */
 	  mtxp->__owner_id = ((mtxp->__lock & LLL_DEAD_OWNER)
 			      ? NOTRECOVERABLE_ID : 0);
+	  mtx_robust_remove (self, mtxp);
 	  lll_robust_unlock (mtxp->__lock, flags);
 	}
 

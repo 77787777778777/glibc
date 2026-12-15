@@ -315,6 +315,13 @@ libc_hidden_proto (__pthread_sigstate_init)
 extern void __pthread_sigstate_destroy (struct __pthread *thread);
 libc_hidden_proto (__pthread_sigstate_destroy)
 
+/* Handle robust mutexes still held by exiting thread *THREAD
+   (mark them dead-owner so a waiter acquires with EOWNERDEAD).
+   Called from __pthread_exit before THREAD's resources are
+   released.  Ports without robust-mutex support provide a no-op.  */
+extern void __pthread_robust_exit (struct __pthread *thread);
+libc_hidden_proto (__pthread_robust_exit)
+
 /* Modify thread *THREAD's signal state.  */
 extern error_t __pthread_sigstate (struct __pthread *__restrict thread, int how,
 				   const sigset_t *__restrict set,

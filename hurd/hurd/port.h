@@ -98,6 +98,11 @@ _hurd_port_locked_get (struct hurd_port *port,
       link->cleanup = &_hurd_port_cleanup;
       link->cleanup_data = (void *) (uintptr_t) result;
       _hurd_userlink_link (&port->users, link);
+      /* Record the cell for locked splices by non-owner unlinkers
+	 (dying-thread cleanup, longjmp unwind); _hurd_userlink_link
+	 cleared it for generic chains.  Still under port->lock and
+	 not yet used by this thread, so no race.  */
+      link->port = port;
     }
   __spin_unlock (&port->lock);
   return result;

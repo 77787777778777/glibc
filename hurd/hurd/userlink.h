@@ -59,12 +59,22 @@
    their own.  Also important: the longjmp cleanup relies on all userlink
    structures residing on the stack of the using thread.  */
 
+struct hurd_port;
+
 struct hurd_userlink
   {
     struct
       {
 	struct hurd_userlink *next, **prevp;
       } resource, thread;
+
+    /* Port cell whose ->users chain contains this link's resource
+       end, or NULL for links not tied to a port cell (e.g. signal
+       frame links).  Lets a non-owner unlinker (dying-thread
+       cleanup, longjmp unwind) take the cell lock around the
+       splice, matching _hurd_port_free.  Internal to the libc
+       build: set at link time, never part of any ABI.  */
+    struct hurd_port *port;
 
     /* This function is called when a non-local exit
        unwinds the frame containing this link.  */
@@ -92,6 +102,7 @@ _hurd_userlink_link (struct hurd_userlink **chainp,
 {
   struct hurd_userlink **thread_chainp;
 
+  link->port = NULL;
   link->resource.next = *chainp;
   if (link->resource.next)
     link->resource.next->resource.prevp = &link->resource.next;

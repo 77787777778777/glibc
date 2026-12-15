@@ -81,19 +81,30 @@ _hurdsig_longjmp_from_handler (void *data, jmp_buf env, int val)
       for (link = ss->active_resources;
 	   link && _JMPBUF_UNWINDS (env[0].__jmpbuf, link, demangle_ptr);
 	   link = link->thread.next)
-	if (_hurd_userlink_unlink (link))
-	  {
-	    if (link->cleanup == &_hurdsig_longjmp_from_handler)
-	      {
-		/* We are unwinding past another signal handler invocation.
-		   Just finish the cleanup for this (inner) one, and then
-		   swap SCP to restore to the outer context.  */
-		cleanup ();
-		scp = link->cleanup_data;
-	      }
-	    else
-	      (*link->cleanup) (link->cleanup_data, env, val);
-	  }
+	{
+	  /* Splice under the port cell lock, matching
+	     _hurd_port_free: another thread may unlink the same
+	     chain concurrently.  Signal-frame links have no cell.  */
+	  int dealloc;
+	  if (link->port != NULL)
+	    __spin_lock (&link->port->lock);
+	  dealloc = _hurd_userlink_unlink (link);
+	  if (link->port != NULL)
+	    __spin_unlock (&link->port->lock);
+	  if (dealloc)
+	    {
+	      if (link->cleanup == &_hurdsig_longjmp_from_handler)
+		{
+		  /* We are unwinding past another signal handler invocation.
+		     Just finish the cleanup for this (inner) one, and then
+		     swap SCP to restore to the outer context.  */
+		  cleanup ();
+		  scp = link->cleanup_data;
+		}
+	      else
+		(*link->cleanup) (link->cleanup_data, env, val);
+	    }
+	}
 
 #define sc_machine_thread_state paste(sc_,machine_thread_state)
 #define paste(a,b)	paste1(a,b)

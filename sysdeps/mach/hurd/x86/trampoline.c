@@ -151,9 +151,9 @@ _hurd_setup_sighandler (struct hurd_sigstate *ss, const struct sigaction *action
       ucontext_t ucontext;
       siginfo_t siginfo;
 #ifdef __x86_64__
-      char _pad2[48];
+      char _pad2[40];
 #else
-      char _pad2[16];
+      char _pad2[12];
 #endif
       char xstate[];
       /* Don't add anything after xstate, as it's dynamically
@@ -260,6 +260,7 @@ _hurd_setup_sighandler (struct hurd_sigstate *ss, const struct sigaction *action
       stackframe->link.cleanup_data = &stackframe->ctx;
       stackframe->link.resource.next = NULL;
       stackframe->link.resource.prevp = NULL;
+      stackframe->link.port = NULL;
       stackframe->link.thread.next = ss->active_resources;
       stackframe->link.thread.prevp = &ss->active_resources;
       if (stackframe->link.thread.next)

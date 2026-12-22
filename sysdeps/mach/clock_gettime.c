@@ -33,6 +33,8 @@ __clock_gettime (clockid_t clock_id, struct timespec *ts)
   switch (clock_id) {
 
     case CLOCK_MONOTONIC:
+    case CLOCK_MONOTONIC_RAW:
+    case CLOCK_MONOTONIC_COARSE:
       /* If HAVE_HOST_GET_UPTIME64 is not defined or not available,
          CLOCK_MONOTONIC will be equivalent to CLOCK_REALTIME.  */
 #ifdef HAVE_HOST_GET_UPTIME64
@@ -56,6 +58,7 @@ __clock_gettime (clockid_t clock_id, struct timespec *ts)
       /* FALLTHROUGH */
 
     case CLOCK_REALTIME:
+    case CLOCK_REALTIME_COARSE:
       {
 #ifdef HAVE_HOST_GET_TIME64
 	time_value64_t tv_64;

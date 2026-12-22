@@ -67,7 +67,10 @@ int
 __clock_nanosleep (clockid_t clock_id, int flags, const struct timespec *req,
 		   struct timespec *rem)
 {
-  if ((clock_id != CLOCK_REALTIME && clock_id != CLOCK_MONOTONIC)
+  if ((clock_id != CLOCK_REALTIME && clock_id != CLOCK_MONOTONIC
+       && clock_id != CLOCK_MONOTONIC_RAW
+       && clock_id != CLOCK_REALTIME_COARSE
+       && clock_id != CLOCK_MONOTONIC_COARSE)
       || req->tv_sec < 0
       || !valid_nanoseconds (req->tv_nsec)
       || (flags != 0 && flags != TIMER_ABSTIME))

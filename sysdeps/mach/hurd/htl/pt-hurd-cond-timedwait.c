@@ -51,7 +51,7 @@ __pthread_hurd_cond_timedwait_internal (pthread_cond_t *cond,
   struct hurd_sigstate *ss = _hurd_self_sigstate ();
   struct __pthread *self = _pthread_self ();
   error_t err = 0;
-  int cancel, drain;
+  int cancel, drain, lock_err = 0;
   clockid_t clock_id = __pthread_default_condattr.__clock;
 
   /* This function will be called by hurd_thread_cancel while we are blocked
@@ -232,10 +232,14 @@ __pthread_hurd_cond_timedwait_internal (pthread_cond_t *cond,
 
   if (mutex != NULL)
     /* Reacquire the mutex and return.  */
-    __pthread_mutex_lock (mutex);
+    lock_err = __pthread_mutex_lock (mutex);
 
   if (cancel)
     return EINTR;
+  else if (lock_err != 0)
+    /* A robust mutex whose owner has died, or which cannot be recovered, is to
+       be reported, also when the wait has timed out.  */
+    return lock_err;
   else if (err)
     {
       assert (err == ETIMEDOUT);

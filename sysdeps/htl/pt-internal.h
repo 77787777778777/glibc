@@ -119,6 +119,17 @@ struct __pthread
   /* Queue links.  Since PREVP is used to determine if a thread has been
      awaken, it must be protected by the queue lock.  */
   struct __pthread *next, **prevp;
+
+  /* Robust-mutex list for this thread: singly linked through the
+     __pointer_aligned slot (__reserved) of each robust mutex it holds;
+     NULL-terminated, the head is the most recently locked.  Only the
+     owner adds and removes, and only __pthread_exit drains it, so no lock
+     is needed.
+
+     Add new members here, after TCB: ld.so reads TCB
+     (__thread_gscope_wait) at the offset it was built with, and it may be
+     of another build than libc.  */
+  void *robust_head;
 };
 
 /* Enqueue an element THREAD on the queue *HEAD.  */

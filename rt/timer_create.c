@@ -142,7 +142,7 @@ __timer_create (clockid_t clock_id, struct sigevent *evp, timer_t *timerid)
     }
 
   newtimer->clock = clock_id;
-  newtimer->abstime = 0;
+  newtimer->expiry_clock = clock_id;
   newtimer->armed = 0;
   newtimer->thread = thread;
 

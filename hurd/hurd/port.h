@@ -78,6 +78,23 @@ _hurd_port_init (struct hurd_port *port, mach_port_t init)
 /* Cleanup function for non-local exits.  */
 extern void _hurd_port_cleanup (void *, jmp_buf, int);
 
+#if defined __USE_EXTERN_INLINES && defined _LIBC
+# if IS_IN (libc)
+/* The cleanup member of the links on a port cell's chain, whose cleanup_data
+   is the cell.  It is not called: whoever unwinds past such a link uses
+   _hurd_userlink_unwind, which takes the cell's lock and finds the port to
+   deallocate, if any.  */
+extern void _hurd_port_link_cleanup (void *, jmp_buf, int) attribute_hidden;
+
+/* Detach the users of PORT, which is locked, from the cell.  Return the port
+   the cell holds if nobody is using it, for the caller to deallocate;
+   otherwise the last user will, and this returns MACH_PORT_NULL.  The caller
+   then stores the new port in the cell.  */
+extern mach_port_t _hurd_port_locked_clear (struct hurd_port *port)
+  attribute_hidden;
+# endif
+#endif
+
 /* Get a reference to *PORT, which is locked.
    Pass return value and LINK to _hurd_port_free when done.  */
 
@@ -95,14 +112,9 @@ _hurd_port_locked_get (struct hurd_port *port,
   result = port->port;
   if (result != MACH_PORT_NULL)
     {
-      link->cleanup = &_hurd_port_cleanup;
-      link->cleanup_data = (void *) (uintptr_t) result;
+      link->cleanup = &_hurd_port_link_cleanup;
+      link->cleanup_data = port;
       _hurd_userlink_link (&port->users, link);
-      /* Record the cell for locked splices by non-owner unlinkers
-	 (dying-thread cleanup, longjmp unwind); _hurd_userlink_link
-	 cleared it for generic chains.  Still under port->lock and
-	 not yet used by this thread, so no race.  */
-      link->port = port;
     }
   __spin_unlock (&port->lock);
   return result;
@@ -201,7 +213,7 @@ _HURD_PORT_H_EXTERN_INLINE void
 _hurd_port_locked_set (struct hurd_port *port, mach_port_t newport)
 {
   mach_port_t old;
-  old = _hurd_userlink_clear (&port->users) ? port->port : MACH_PORT_NULL;
+  old = _hurd_port_locked_clear (port);
   port->port = newport;
   __spin_unlock (&port->lock);
   if (old != MACH_PORT_NULL)

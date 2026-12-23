@@ -20,7 +20,10 @@ subdir := hurd
 include ../Makeconfig
 
 tests := test-sig-xstate \
-	test-sig-rpc-interrupted
+	test-sig-rpc-interrupted \
+	tst-userlink \
+	tst-userlink-size
+$(objpfx)tst-userlink: $(shared-thread-library) $(objdir)/mach/libmachuser.so
 $(objpfx)test-sig-xstate: $(shared-thread-library)
 $(objpfx)test-sig-rpc-interrupted: $(shared-thread-library) $(objdir)/hurd/libhurduser.so
 tests += tst-thread-names

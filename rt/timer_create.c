@@ -63,6 +63,15 @@ __timer_create (clockid_t clock_id, struct sigevent *evp, timer_t *timerid)
       return -1;
     }
 
+  /* A signal which does not exist would only be noticed at the first expiry,
+     where the delivering thread has nothing left to do but abort.  */
+  if (evp != NULL && evp->sigev_notify == SIGEV_SIGNAL
+      && (evp->sigev_signo <= 0 || evp->sigev_signo >= NSIG))
+    {
+      __set_errno (EINVAL);
+      return -1;
+    }
+
   __pthread_mutex_lock (&__timer_mutex);
 
   newtimer = __timer_alloc ();

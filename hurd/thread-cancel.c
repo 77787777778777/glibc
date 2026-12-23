@@ -22,24 +22,18 @@
 #include <thread_state.h>
 
 
-/* Run the victim's cancel hook, if any.  The hook pointer is
-   captured under ss->lock (the only place it is set/cleared, by
-   the hurd cond wait around its block): calling a stale copy
-   after the wait has finished would jump into a dead stack frame
-   (the hook is a nested function closing over the wait's frame)
-   and its wakeup would be lost or corrupt.  Capturing under the
-   lock closes that race: either the wait is still in its
-   hook-registered region (hook non-null, frame live, wakeup
-   counts), or it has finished (hook null). */
+/* Run the victim's cancel hook, if any.  It is set by the hurd cond wait
+   around its block, and is a nested function of that wait, living on its
+   stack.  The wait clears it under ss->lock before it returns, so it has to
+   be called with the lock held.  It takes the condition's lock, which the
+   wait, too, takes after ss->lock.  */
 static void
 hurd_thread_cancel_run_hook (struct hurd_sigstate *ss)
 {
-  void (*hook) (void);
   __spin_lock (&ss->lock);
-  hook = ss->cancel_hook;
+  if (ss->cancel_hook)
+    (*ss->cancel_hook) ();
   __spin_unlock (&ss->lock);
-  if (hook)
-    (*hook) ();
 }
 
 error_t

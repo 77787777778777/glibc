@@ -242,6 +242,7 @@ tests += \
   tst-rwlock13 \
   tst-rwlock14 \
   tst-rwlock16 \
+  tst-sem-open-init \
   tst-sem1 \
   tst-sem2 \
   tst-sem3 \

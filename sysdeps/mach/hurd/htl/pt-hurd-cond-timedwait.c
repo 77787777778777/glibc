@@ -195,14 +195,17 @@ __pthread_hurd_cond_timedwait_internal (pthread_cond_t *cond,
 
       if (drain)
 	{
-	  /* Drain without blocking: ss->lock is held, so re-blocking
-	     could park forever if the waker's send raced the full
-	     queue.  An already-expired timed receive consumes a
-	     queued message identically and returns at once if empty;
-	     cancellation is handled by the flag check below. */
-	  struct timespec now_ts;
-	  __clock_gettime (CLOCK_REALTIME, &now_ts);
-	  __pthread_timedblock_intr (self, &now_ts, CLOCK_REALTIME);
+	  /* Whoever dequeued us sends one wakeup message, or finds our port
+	     full, which means there is one: a receive which waits ends.  One
+	     which does not wait misses a message the waker has not sent yet,
+	     and our next block would take it for its own wakeup.
+
+	     Not with SS->lock held, which hurd_thread_cancel takes to suspend
+	     us.  Our cancel hooks only send to a queued thread, so they add
+	     no message here; cancellation is seen by the flag checks below.  */
+	  __spin_unlock (&ss->lock);
+	  __pthread_block (self);
+	  __spin_lock (&ss->lock);
 	}
     }
 

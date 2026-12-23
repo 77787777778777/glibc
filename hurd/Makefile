@@ -191,6 +191,8 @@ CFLAGS-intr-msg.os = -fno-omit-frame-pointer
 migheaderpipe := | sed -e 's/\<ino64_t\>/__ino64_t/' -e 's/\<loff_t\>/__loff_t/'
 include ../mach/Machrules
 libhurduser-routines += RPC_gsync_wait_intr
+tests += tst-thread-cancel-hook
+$(objpfx)tst-thread-cancel-hook: $(shared-thread-library)
 include ../Rules
 
 # intr-rpc.defs defines the INTR_INTERFACE macro to make the generated RPC

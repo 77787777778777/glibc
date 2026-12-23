@@ -313,6 +313,10 @@ test-xfail-tst-qsort7-mem = yes
 test-xfail-tst-qsortx7-mem = yes
 endif
 
+ifeq ($(subdir),htl)
+tests += tst-hurd-cond-stale-wakeup
+endif
+
 # For bug 30167
 # (select requests overflow)
 ifeq ($(subdir),htl)

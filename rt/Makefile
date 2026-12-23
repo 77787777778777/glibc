@@ -73,6 +73,7 @@ tests := tst-shm tst-timer tst-timer2 \
 	 tst-mqueue5 tst-mqueue6 tst-mqueue7 tst-mqueue8 tst-mqueue9 \
 	 tst-bz28213 \
 	 tst-timer3 tst-timer4 tst-timer5 \
+	 tst-timer-monotonic \
 	 tst-timer-settime-ref \
 	 tst-cpuclock2 tst-cputimer1 tst-cputimer2 tst-cputimer3 \
 	 tst-clock_nanosleep2 \

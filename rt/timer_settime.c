@@ -83,7 +83,6 @@ __timer_settime (timer_t timerid, int flags, const struct itimerspec *value,
 	      __clock_gettime (timer->clock, &now);
 	      have_now = 1;
 	      __pthread_mutex_lock (&__timer_mutex);
-	      timer_addref (timer);
 	    }
 
 	  timespec_sub (&ovalue->it_value, &timer->expirytime, &now);

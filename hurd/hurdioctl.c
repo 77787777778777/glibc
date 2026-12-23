@@ -161,7 +161,7 @@ _hurd_locked_install_cttyid (mach_port_t cttyid)
   */
 
   __spin_lock (&port->lock);
-  old = _hurd_userlink_clear (&port->users) ? port->port : MACH_PORT_NULL;
+  old = _hurd_port_locked_clear (port);
   port->port = cttyid;
   cttyid = _hurd_port_locked_get (port, &ulink);
 

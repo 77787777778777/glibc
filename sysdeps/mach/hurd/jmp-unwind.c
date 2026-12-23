@@ -65,13 +65,18 @@ _longjmp_unwind (jmp_buf env, int val)
   for (link = ss->active_resources;
        link && _JMPBUF_UNWINDS (env[0].__jmpbuf, link, demangle_ptr);
        link = link->thread.next)
-    /* Remove this link from the resource's users list,
-       since the frame using the resource is being unwound.
-       This call returns nonzero if that was the last user.  */
-    if (_hurd_userlink_unlink (link))
-      /* One of the frames being unwound by the longjmp was the last user
-	 of its resource.  Call the cleanup function to deallocate it.  */
-      (*link->cleanup) (link->cleanup_data, env, val);
+    {
+      void (*cleanup) (void *, jmp_buf, int);
+      void *data;
+
+      /* Remove this link from the resource's users list,
+	 since the frame using the resource is being unwound.
+	 This call returns nonzero if that was the last user.  */
+      if (_hurd_userlink_unwind (link, &cleanup, &data))
+	/* One of the frames being unwound by the longjmp was the last user
+	   of its resource.  Call the cleanup function to deallocate it.  */
+	(*cleanup) (data, env, val);
+    }
 
   _hurd_critical_section_unlock (ss);
 }

@@ -290,7 +290,6 @@ test-xfail-tst-robust3 = yes
 test-xfail-tst-robust4 = yes
 test-xfail-tst-robust5 = yes
 test-xfail-tst-robust6 = yes
-test-xfail-tst-robust7 = yes
 test-xfail-tst-robust9 = yes
 endif
 

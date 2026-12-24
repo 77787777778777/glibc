@@ -17,6 +17,7 @@
 
 #include <errno.h>
 #include <string.h>
+#include <sys/param.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -166,9 +167,20 @@ __libc_sendmsg (int fd, const struct msghdr *message, int flags)
 	  ucredp->cmcred_uid = __getuid();
 	  ucredp->cmcred_euid = __geteuid();
 	  ucredp->cmcred_gid = __getgid();
-	  ucredp->cmcred_ngroups =
-	    __getgroups (sizeof (ucredp->cmcred_groups) / sizeof (gid_t),
-			 ucredp->cmcred_groups);
+	  /* The first groups there is room for, as in FreeBSD.  */
+	  int ngroups = __getgroups (0, NULL);
+	  if (ngroups >= 0)
+	    {
+	      gid_t groups[ngroups + 1];
+	      ngroups = __getgroups (ngroups, groups);
+	      if (ngroups >= 0)
+		{
+		  ngroups = MIN (ngroups, CMGROUP_MAX);
+		  memcpy (ucredp->cmcred_groups, groups,
+			  ngroups * sizeof (gid_t));
+		}
+	    }
+	  ucredp->cmcred_ngroups = ngroups;
 
 	  /* And make auth server authenticate us.  */
 	  reply = __mach_reply_port();
@@ -176,7 +188,9 @@ __libc_sendmsg (int fd, const struct msghdr *message, int flags)
 	    (AUTH, __auth_user_authenticate_request (port,
 					reply, MACH_MSG_TYPE_MAKE_SEND_ONCE,
 					rendezvous, MACH_MSG_TYPE_MAKE_SEND));
-	  __mach_port_deallocate (__mach_task_self (), reply);
+	  /* Nobody waits for the answer.  The rendezvous port has to live
+	     until the receiver has asked about it, and stays.  */
+	  __mach_port_destroy (__mach_task_self (), reply);
 	  if (err)
 	    goto out;
 	}

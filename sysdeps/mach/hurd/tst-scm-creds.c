@@ -18,6 +18,7 @@
 
 #include <errno.h>
 #include <grp.h>
+#include <mach.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -148,6 +149,97 @@ once (uid_t uid, gid_t gid, const struct cmsgcred *claimed, enum rights rights)
   xclose (pipefd[1]);
 }
 
+/* A sender in more groups than the structure holds tells the first ones.  */
+static void
+many_groups (void)
+{
+  static const struct cmsgcred zeroed;
+  gid_t groups[CMGROUP_MAX + 4];
+  int sv[2];
+
+  TEST_COMPARE (socketpair (AF_UNIX, SOCK_STREAM, 0, sv), 0);
+  pid_t pid = xfork ();
+  if (pid == 0)
+    {
+      for (int i = 0; i < CMGROUP_MAX + 4; ++i)
+	groups[i] = 1000 + i;
+      TEST_COMPARE (setgroups (CMGROUP_MAX + 4, groups), 0);
+      TEST_COMPARE (setgid (1000), 0);
+      TEST_COMPARE (setuid (1000), 0);
+      sender (sv[0], &zeroed, NONE, -1);
+      _exit (0);
+    }
+
+  char byte = 0;
+  struct iovec iov = { &byte, 1 };
+  union control control;
+  struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1,
+			.msg_control = control.buf,
+			.msg_controllen = sizeof control.buf };
+  TEST_COMPARE (recvmsg (sv[1], &msg, 0), 1);
+  struct cmsghdr *c = CMSG_FIRSTHDR (&msg);
+  TEST_VERIFY (c != NULL && c->cmsg_type == SCM_CREDS);
+  if (c != NULL && c->cmsg_type == SCM_CREDS)
+    {
+      struct cmsgcred cred;
+      memcpy (&cred, CMSG_DATA (c), sizeof cred);
+      TEST_COMPARE (cred.cmcred_uid, 1000);
+      TEST_COMPARE (cred.cmcred_ngroups, CMGROUP_MAX);
+      for (int i = 0; i < CMGROUP_MAX && i < cred.cmcred_ngroups; ++i)
+	TEST_VERIFY (cred.cmcred_groups[i] >= 1000
+		     && cred.cmcred_groups[i] < 1000 + CMGROUP_MAX + 4);
+    }
+  TEST_COMPARE (write (sv[1], "y", 1), 1);
+  int status;
+  xwaitpid (pid, &status, 0);
+  TEST_COMPARE (status, 0);
+  xclose (sv[0]);
+  xclose (sv[1]);
+}
+
+static unsigned int
+port_names (void)
+{
+  mach_port_t *names;
+  mach_port_type_t *types;
+  mach_msg_type_number_t n, m;
+  TEST_COMPARE (mach_port_names (mach_task_self (), &names, &n, &types, &m),
+		0);
+  vm_deallocate (mach_task_self (), (vm_address_t) names, n * sizeof *names);
+  vm_deallocate (mach_task_self (), (vm_address_t) types, m * sizeof *types);
+  return n;
+}
+
+/* The sender keeps the port on which the receiver asks about it, and no more
+   than that one for each message.  */
+static void
+ports_left (void)
+{
+  enum { MESSAGES = 8 };
+  static const struct cmsgcred zeroed;
+  int sv[2];
+
+  TEST_COMPARE (socketpair (AF_UNIX, SOCK_STREAM, 0, sv), 0);
+  pid_t pid = xfork ();
+  if (pid == 0)
+    {
+      sender (sv[0], &zeroed, NONE, -1);
+      unsigned int before = port_names ();
+      for (int i = 0; i < MESSAGES; ++i)
+	sender (sv[0], &zeroed, NONE, -1);
+      TEST_VERIFY (port_names () - before <= MESSAGES);
+      _exit (0);
+    }
+
+  for (int i = 0; i < MESSAGES + 1; ++i)
+    receiver (sv[1], pid, getuid (), getgid (), NONE, -1);
+  int status;
+  xwaitpid (pid, &status, 0);
+  TEST_COMPARE (status, 0);
+  xclose (sv[0]);
+  xclose (sv[1]);
+}
+
 static int
 do_test (void)
 {
@@ -167,6 +259,9 @@ do_test (void)
 	if (getuid () == 0)
 	  once (1000, 1000, claims[i], rights);
       }
+  if (getuid () == 0)
+    many_groups ();
+  ports_left ();
   return 0;
 }
 

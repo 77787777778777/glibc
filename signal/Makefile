@@ -61,6 +61,7 @@ tests := \
   tst-sigset2 \
   tst-sigsimple \
   tst-sigtimedwait-timeout \
+  tst-sigwait-alarm \
   tst-sigwait-eintr \
 # tests
 

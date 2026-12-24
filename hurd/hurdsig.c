@@ -1869,6 +1869,9 @@ signal_allowed (int signo, mach_port_t refport)
   return 0;
 }
 
+/* Set by setitimer, to be called on each expiry of ITIMER_REAL.  */
+void (*_hurd_itimer_expired) (void);
+
 /* Implement the sig_post RPC from <hurd/msg.defs>;
    sent when someone wants us to get a signal.  */
 kern_return_t
@@ -1885,6 +1888,10 @@ _S_msg_sig_post (mach_port_t me,
 
   d.code = d.exc_subcode = (int) sigcode;
   d.exc = 0;
+
+  /* The timer thread of setitimer saying that the timer has expired.  */
+  if (signo == SIGALRM && d.code == SI_TIMER && _hurd_itimer_expired != NULL)
+    (*_hurd_itimer_expired) ();
 
   /* Post the signal to a global receiver thread (or mark it pending in
      the global sigstate).  This will reply when the signal can be

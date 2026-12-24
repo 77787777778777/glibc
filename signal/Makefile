@@ -53,6 +53,7 @@ tests := \
   tst-minsigstksz-3a \
   tst-minsigstksz-4 \
   tst-minsigstksz-5 \
+  tst-ptrace-cont-signal \
   tst-raise \
   tst-sigaction \
   tst-sigisemptyset \

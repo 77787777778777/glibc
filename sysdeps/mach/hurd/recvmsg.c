@@ -25,6 +25,9 @@
 #include <hurd/socket.h>
 #include <sysdep-cancel.h>
 
+/* What a SCM_CREDS message is called until it is taken out again.  */
+#define SCM_UNVERIFIED (-1)
+
 static unsigned
 contains_uid (unsigned int n, __uid_t uids[n], __uid_t uid)
 {
@@ -70,10 +73,15 @@ check_auth (mach_port_t rendezvous,
   mach_msg_type_number_t tw_size = 0;
   unsigned i;
 
+  /* The sender wrote the number of groups.  */
+  if (ngroups < 0 || ngroups > CMGROUP_MAX)
+    return EIO;
+
   err = __mach_port_mod_refs (mach_task_self (), rendezvous,
 			    MACH_PORT_RIGHT_SEND, 1);
   if (err)
-    goto out;
+    /* A dead name or none.  The caller releases the right it has.  */
+    return err;
 
   do
     err = __USEPORT
@@ -296,6 +304,20 @@ __libc_recvmsg (int fd, struct msghdr *message, int flags)
       opened_fds = __alloca (nports * sizeof (int));
     }
 
+  /* Credentials are believed only if the sender passed exactly the ports
+     which the control data calls for, a rendezvous port for each besides the
+     descriptors.  A sender which does not know SCM_CREDS passes none.  Count
+     in all that was sent, of which MSG_CONTROL may hold only a part.  */
+  struct msghdr sent = { .msg_control = cdata, .msg_controllen = clen };
+  size_t expected = 0;
+  for (cmsg = CMSG_FIRSTHDR (&sent); cmsg; cmsg = CMSG_NXTHDR (&sent, cmsg))
+    if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS)
+      expected += (cmsg->cmsg_len < CMSG_LEN (0) ? 0
+		   : (cmsg->cmsg_len - CMSG_LEN (0)) / sizeof (int));
+    else if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_CREDS)
+      expected++;
+  int rendezvous_passed = expected == nports;
+
   /* This counts how many ports we processed completely.  */
   i = 0;
   /* This counts how many new fds we create.  */
@@ -357,17 +379,43 @@ __libc_recvmsg (int fd, struct msghdr *message, int flags)
 	/* SCM_CREDS support.  */
 	/* Check received credentials */
 	struct cmsgcred *ucredp = (struct cmsgcred *) CMSG_DATA(cmsg);
+	int verified = 0;
 
-	err = check_auth (ports[i],
-			  ucredp->cmcred_pid,
-			  ucredp->cmcred_uid, ucredp->cmcred_euid,
-			  ucredp->cmcred_gid,
-			  ucredp->cmcred_ngroups, ucredp->cmcred_groups);
-	if (err)
-	  goto cleanup;
-	i++;
+	if (rendezvous_passed && i < nports)
+	  {
+	    if (cmsg->cmsg_len >= CMSG_LEN (sizeof (struct cmsgcred))
+		&& ((char *) (ucredp + 1)
+		    <= (char *) message->msg_control + message->msg_controllen))
+	      verified = !check_auth (ports[i],
+				      ucredp->cmcred_pid,
+				      ucredp->cmcred_uid, ucredp->cmcred_euid,
+				      ucredp->cmcred_gid,
+				      ucredp->cmcred_ngroups,
+				      ucredp->cmcred_groups);
+	    i++;
+	  }
+	if (!verified)
+	  cmsg->cmsg_type = SCM_UNVERIFIED;
       }
   }
+
+  /* The data is delivered all the same; take out the credentials which did
+     not stand up.  */
+  for (cmsg = CMSG_FIRSTHDR (message); cmsg;)
+    if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_UNVERIFIED)
+      {
+	size_t tail = ((char *) message->msg_control + message->msg_controllen
+		       - (char *) cmsg);
+	size_t length = MIN (CMSG_ALIGN (cmsg->cmsg_len), tail);
+	if (length < sizeof *cmsg)
+	  length = tail;
+	memmove (cmsg, (char *) cmsg + length, tail - length);
+	message->msg_controllen -= length;
+	if (tail - length < sizeof *cmsg)
+	  break;
+      }
+    else
+      cmsg = CMSG_NXTHDR (message, cmsg);
 
   for (i = 0; i < nports; i++)
     __mach_port_deallocate (mach_task_self (), ports[i]);
@@ -377,36 +425,14 @@ __libc_recvmsg (int fd, struct msghdr *message, int flags)
   return (buf - data);
 
 cleanup:
-  /* Clean up all the file descriptors from port 0 to i-1, and release the
-     ports for which there is none.  */
-  if (nports > 0)
-    {
-      ii = 0;
-      newfds = 0;
-      for (cmsg = CMSG_FIRSTHDR (message);
-	   cmsg;
-	   cmsg = CMSG_NXTHDR (message, cmsg))
-	{
-	  if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS)
-	    {
-	      nfds = (cmsg->cmsg_len - CMSG_ALIGN (sizeof (struct cmsghdr)))
-		     / sizeof (int);
-	      for (j = 0; j < nfds && ii < i; j++, ii++, newfds++)
-	      {
-		/* Closing releases the descriptor's port.  */
-		_hurd_fd_close (_hurd_fd_get (opened_fds[newfds]));
-		__mach_port_deallocate (__mach_task_self (), ports[ii]);
-	      }
-	    }
-	  else if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_CREDS)
-	    {
-	      __mach_port_deallocate (__mach_task_self (), ports[ii]);
-	      ii++;
-	    }
-	}
-      for (; i < nports; i++)
-	__mach_port_deallocate (__mach_task_self (), ports[i]);
-    }
+  /* Close what was opened and release all that was passed.  The control data
+     is not gone through again to tell which port is whose: the sender writes
+     it, and a message may not have been reached.  */
+  for (j = 0; j < newfds; j++)
+    /* Closing releases the descriptor's port.  */
+    _hurd_fd_close (_hurd_fd_get (opened_fds[j]));
+  for (ii = 0; ii < nports; ii++)
+    __mach_port_deallocate (__mach_task_self (), ports[ii]);
 
   __vm_deallocate (__mach_task_self (), (vm_address_t) cdata, clen);
   return __hurd_fail (err);

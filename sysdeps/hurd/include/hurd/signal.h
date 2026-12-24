@@ -19,6 +19,8 @@ extern void _hurd_siglock_lock_with (spin_lock_t *lock) attribute_hidden;
 extern error_t __sigthreadmask (struct hurd_sigstate *ss, int how,
 				const sigset_t *set, sigset_t *oset, int clear_pending);
 
+extern void (*_hurd_itimer_expired) (void) attribute_hidden;
+
 #if defined __USE_EXTERN_INLINES
 # if IS_IN (libc) || IS_IN (libpthread)
 #  include <sigsetops.h>

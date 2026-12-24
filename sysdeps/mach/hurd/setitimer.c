@@ -22,7 +22,6 @@
 #include <time.h>
 #include <hurd.h>
 #include <hurd/signal.h>
-#include <hurd/sigpreempt.h>
 #include <hurd/msg_request.h>
 #include <mach.h>
 #include <mach/message.h>
@@ -134,32 +133,31 @@ timer_thread (void)
 static int setitimer_locked (const struct itimerval *new,
 			     struct itimerval *old);
 
-static sighandler_t
-restart_itimer (struct hurd_signal_preemptor *preemptor,
-		struct hurd_sigstate *ss,
-		int *signo, struct hurd_signal_detail *detail)
+/* The signal thread calls this when the message of timer_thread saying that
+   the timer has expired arrives: reload the itimer, or disable it.  This
+   has to happen once for each expiry, whoever takes the SIGALRM and whenever
+   it is delivered.  A signal preemptor cannot do that: it is passed over
+   when a preemptor of the receiving thread takes the signal, as the one of
+   sigwait does, and it runs again when a pending signal is delivered.  */
+
+static void
+itimer_expired (void)
 {
-  /* This function gets called in the signal thread
-     each time a SIGALRM is arriving (even if blocked).  */
   struct itimerval it;
 
-  /* Either reload or disable the itimer.  */
-  /* _hurd_siglock is already locked by the caller. */
+  __mutex_lock (&_hurd_siglock);
   __spin_lock (&_hurd_itimer_lock);
   it.it_value = it.it_interval = _hurd_itimerval.it_interval;
   setitimer_locked (&it, NULL);
   __spin_unlock (&_hurd_itimer_lock);
-
-  /* Continue with normal delivery (or hold, etc.) of SIGALRM.  */
-  return SIG_ERR;
+  __mutex_unlock (&_hurd_siglock);
 }
 
 
-/* Called before any normal SIGALRM signal is delivered.  Reload the
-   itimer, or disable the itimer. _hurd_siglock and _hurd_itimer_lock
-   must be locked before entry noting that it is important to acquire
-   the _hurd_siglock before the _hurd_itimer_lock. Both of these
-   remain locked on exit. */
+/* Set the itimer to NEW and store the previous state in OLD; either may be
+   null.  _hurd_siglock and _hurd_itimer_lock must be locked before entry
+   noting that it is important to acquire the _hurd_siglock before the
+   _hurd_itimer_lock. Both of these remain locked on exit. */
 
 static int
 setitimer_locked (const struct itimerval *new, struct itimerval *old)
@@ -194,19 +192,8 @@ setitimer_locked (const struct itimerval *new, struct itimerval *old)
     {
       /* Make sure the itimer thread is set up.  */
 
-      /* Set up a signal preemptor global for all threads to
-	 run `restart_itimer' each time a SIGALRM would arrive.  */
-      static struct hurd_signal_preemptor preemptor =
-	{
-	  __sigmask (SIGALRM), SI_TIMER, SI_TIMER,
-	  &restart_itimer,
-	};
-      if (! preemptor.next && _hurdsig_preemptors != &preemptor)
-	{
-	  preemptor.next = _hurdsig_preemptors;
-	  _hurdsig_preemptors = &preemptor;
-	  _hurdsig_preempted_set |= preemptor.signals;
-	}
+      /* Have the signal thread tell us about each expiry.  */
+      _hurd_itimer_expired = &itimer_expired;
 
       if (_hurd_itimer_port == MACH_PORT_NULL)
 	{

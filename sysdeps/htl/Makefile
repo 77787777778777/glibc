@@ -9,3 +9,7 @@ endif
 ifeq ($(subdir),elf)
 sysdep-dl-routines += pt-static-tls
 endif
+
+ifeq ($(subdir),htl)
+tests += tst-once-compat
+endif

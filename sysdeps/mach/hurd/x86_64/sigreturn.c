@@ -94,8 +94,12 @@ __sigreturn (struct sigcontext *scp)
   /* Respect the redzone.  */
   usp = (uintptr_t *) (scp->sc_ursp - 128);
 
-  /* If we are to segfault, do it now before locking the ss.  */
-  memset ((void*) usp - tramp_usage, 0, tramp_usage);
+  /* If we are to segfault, do it now before locking the ss.  Write back
+     what is there: the signal frame can lie in this range, and the FPU
+     state saved in it is still to be restored.  */
+  for (volatile char *p = (volatile char *) usp - tramp_usage;
+       p < (volatile char *) usp; p++)
+    *p = *p;
 
   ss = _hurd_self_sigstate ();
   _hurd_sigstate_lock (ss);

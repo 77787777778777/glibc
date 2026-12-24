@@ -268,9 +268,9 @@ core-math:
   sysdeps/ieee754/dbl-64/e_atanh.c
   # src/binary64/cosh/cosh.c, revision 5d0c89d5
   sysdeps/ieee754/dbl-64/e_cosh.c
-  # src/binary64/tgamma/tgamma.c, revision 0f185e23
+  # src/binary64/tgamma/tgamma.c, revision c537979a
   sysdeps/ieee754/dbl-64/e_gamma_r.c
-  # src/binary64/lgamma/lgamma.c, revision 0413bb7e
+  # src/binary64/lgamma/lgamma.c, revision c537979a
   sysdeps/ieee754/dbl-64/e_lgamma_r.c
   # src/binary64/sinh/sinh.c, revision 8127b7ac
   sysdeps/ieee754/dbl-64/e_sinh.c
@@ -278,7 +278,7 @@ core-math:
   sysdeps/ieee754/dbl-64/s_asinh.c
   # src/binary64/erf/erf.c, revision 384ed01d
   sysdeps/ieee754/dbl-64/s_erf.c
-  # src/binary64/erfc/erfc.c, revision 55e9869e
+  # src/binary64/erfc/erfc.c, revision ac1993d8
   sysdeps/ieee754/dbl-64/s_erfc.c
   # src/binary64/tanh/tanh.c, revision cf237fa0
   sysdeps/ieee754/dbl-64/s_tanh.c
@@ -532,7 +532,7 @@ arm-optimized-routines:
   sysdeps/aarch64/fpu/sve/log10p1f.c
   # math/aarch64/sve/log1p.c, revision 1aad38d
   sysdeps/aarch64/fpu/sve/log1p.c
-  # math/aarch64/sve/log1pf.c, revision 1aad38d
+  # math/aarch64/sve/log1pf.c, revision 5e51e52
   sysdeps/aarch64/fpu/sve/log1pf.c
   # math/aarch64/sve/log2.c, revision 91b052e
   sysdeps/aarch64/fpu/sve/log2.c
@@ -544,9 +544,9 @@ arm-optimized-routines:
   sysdeps/aarch64/fpu/sve/log2p1f.c
   # math/aarch64/sve/logf.c, revision 8ca4cc0
   sysdeps/aarch64/fpu/sve/logf.c
-  # math/aarch64/sve/pow.c, revision 2c38e83
+  # math/aarch64/sve/pow.c, revision 56dea8e
   sysdeps/aarch64/fpu/sve/pow.c
-  # math/aarch64/sve/powf.c, revision 2c38e83
+  # math/aarch64/sve/powf.c, revision 56dea8e
   sysdeps/aarch64/fpu/sve/powf.c
   # math/aarch64/sve/powr.c, revision 30da949
   sysdeps/aarch64/fpu/sve/powr.c
@@ -570,7 +570,7 @@ arm-optimized-routines:
   sysdeps/aarch64/fpu/sve/sinpif.c
   # math/aarch64/sve/tan.c, revision 1aad38d
   sysdeps/aarch64/fpu/sve/tan.c
-  # math/aarch64/sve/tanf.c, revision 1aad38d
+  # math/aarch64/sve/tanf.c, revision 5e51e52
   sysdeps/aarch64/fpu/sve/tanf.c
   # math/aarch64/sve/tanh.c, revision 1aad38d
   sysdeps/aarch64/fpu/sve/tanh.c
@@ -588,7 +588,7 @@ arm-optimized-routines:
   sysdeps/aarch64/fpu/sve/sv_expf_special_inline.h
   # math/aarch64/sve/sv_expm1f_inline.h, revision 78cd003
   sysdeps/aarch64/fpu/sve/sv_expm1f_inline.h
-  # math/aarch64/sve/sv_log1p_inline.h, revision 7d08237
+  # math/aarch64/sve/sv_log1p_inline.h, revision 5e51e52
   sysdeps/aarch64/fpu/sve/sv_log1p_inline.h
   # math/aarch64/sve/sv_log1pf_inline.h, revision a386525
   sysdeps/aarch64/fpu/sve/sv_log1pf_inline.h
@@ -728,7 +728,7 @@ arm-optimized-routines:
   sysdeps/aarch64/fpu/advsimd/log2p1f.c
   # math/aarch64/advsimd/logf.c, revision 1b15b12
   sysdeps/aarch64/fpu/advsimd/logf.c
-  # math/aarch64/advsimd/finite_pow.h, revision 30da949
+  # math/aarch64/advsimd/la/finite_pow.h, revision 38aede5
   sysdeps/aarch64/fpu/advsimd/finite_pow.h
   # math/pow_common.h, revision 30da949
   sysdeps/aarch64/fpu/pow_common.h
@@ -784,11 +784,11 @@ arm-optimized-routines:
   sysdeps/aarch64/fpu/advsimd/v_log1p_inline.h
   # math/aarch64/advsimd/v_log1pf_inline.h, revision 0a6ab6d
   sysdeps/aarch64/fpu/advsimd/v_log1pf_inline.h
-  # math/aarch64/advsimd/v_pow_inline.h, revision efde0c7
+  # math/aarch64/advsimd/la/v_pow_inline.h, revision 38aede5
   sysdeps/aarch64/fpu/advsimd/v_pow_inline.h
-  # math/aarch64/advsimd/v_powf_inline.h, revision 5b06a16
+  # math/aarch64/advsimd/la/v_powf_inline.h, revision a628d9f
   sysdeps/aarch64/fpu/advsimd/v_powf_inline.h
-  # math/aarch64/advsimd/v_powrf_inline.h, revision 30da949
+  # math/aarch64/advsimd/la/v_powrf_inline.h, revision a628d9f
   sysdeps/aarch64/fpu/advsimd/v_powrf_inline.h
   # math/aarch64/advsimd/v_poly_f32.h, revision 0a6ab6d
   sysdeps/aarch64/fpu/advsimd/poly_advsimd_f32.h

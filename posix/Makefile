@@ -243,6 +243,7 @@ tests := \
   bug-regex37 \
   bug-regex38 \
   bug-regex39 \
+  bug-regex40 \
   regexbug1 \
   runptests \
   runtests \
@@ -291,6 +292,7 @@ tests := \
   tst-gai_strerror \
   tst-getopt_long1 \
   tst-glob-bz30635 \
+  tst-glob-nospace \
   tst-glob-tilde \
   tst-glob_symlinks \
   tst-gnuglob \
@@ -311,12 +313,12 @@ tests := \
   tst-regcomp-truncated \
   tst-regex \
   tst-regex2 \
+  tst-regexec-regs-free \
   tst-regexloc \
   tst-rxspencer \
   tst-rxspencer-no-utf8 \
   tst-sched_getaffinity \
   tst-spawn-chdir \
-  tst-spawn-chdir-posix \
   tst-spawn4 \
   tst-spawn5 \
   tst-spawn6 \
@@ -567,6 +569,7 @@ $(objpfx)tst-regexloc.out: $(gen-locales)
 $(objpfx)tst-rxspencer.out: $(gen-locales)
 $(objpfx)tst-rxspencer-no-utf8.out: $(gen-locales)
 $(objpfx)tst-regcomp-truncated.out: $(gen-locales)
+$(objpfx)tst-regcomp-bracket-free.out: $(gen-locales)
 endif
 
 # If we will use the generic uname implementation, we must figure out what

@@ -66,6 +66,7 @@ static char sccsid[] = "@(#)fts.c       8.6 (Berkeley) 8/14/94";
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <intprops.h>
 
 /* Support for the LFS API version.  */
 #ifndef FTS_OPEN
@@ -302,6 +303,13 @@ static int      fts_safe_changedir (FTSOBJ *, FTSENTRY *, int, const char *);
                            ? (cwd_advance_fd ((sp), (fd), true), 0) \
                            : fchdir (fd)))
 
+/* fts_read sets FTS_FOLLOWED, a private fts_flags bit defined with the
+   others in fts.h, on an entry that the application asked it to follow
+   with FTS_FOLLOW, even if it is not a symbolic link (an entry from the
+   fts_children list).  Unlike FTS_SYMFOLLOW, it is also set with
+   FTS_NOCHDIR.  Such a directory must be opened without O_NOFOLLOW, even
+   in a physical walk.  */
+
 
 /* fts_build flags */
 /* FIXME: make this an enum */
@@ -398,14 +406,15 @@ restore_initial_cwd (FTSOBJ *sp)
 
 /* Open the directory DIR if possible, and return a file
    descriptor.  Return -1 and set errno on failure.  It doesn't matter
-   whether the file descriptor has read or write access.  */
+   whether the file descriptor has read or write access.  In a physical
+   walk, DIR is not followed if it is a symbolic link (unless FOLLOW).  */
 
 static int
 internal_function
-diropen (FTSOBJ const *sp, char const *dir)
+diropen (FTSOBJ const *sp, char const *dir, bool follow)
 {
   int open_flags = (O_SEARCH | O_CLOEXEC | O_DIRECTORY | O_NOCTTY | O_NONBLOCK
-                    | (ISSET (FTS_PHYSICAL) ? O_NOFOLLOW : 0));
+                    | (ISSET (FTS_PHYSICAL) && !follow ? O_NOFOLLOW : 0));
 
   int fd = (ISSET (FTS_CWDFD)
             ? openat (sp->fts_cwd_fd, dir, open_flags)
@@ -554,6 +563,7 @@ FTS_OPEN (char * const *argv,
                    FTS_XDEV) requires that.  */
                 if (defer_stat && root != NULL) {
                         p->fts_info = FTS_NSOK;
+                        p->fts_statp->st_mode = 0;
                         fts_set_stat_required(p, true);
                 } else {
                         p->fts_info = fts_stat(sp, p, false);
@@ -600,7 +610,7 @@ FTS_OPEN (char * const *argv,
          * descriptor we run anyway, just more slowly.
          */
         if (!ISSET(FTS_NOCHDIR) && !ISSET(FTS_CWDFD)
-            && (sp->fts_rfd = diropen (sp, ".")) < 0)
+            && (sp->fts_rfd = diropen (sp, ".", false)) < 0)
                 SET(FTS_NOCHDIR);
 
         i_ring_init (&sp->fts_fd_ring, -1);
@@ -935,8 +945,9 @@ FTS_READ (FTSOBJ *sp)
         if (instr == FTS_FOLLOW &&
             (p->fts_info == FTS_SL || p->fts_info == FTS_SLNONE)) {
                 p->fts_info = fts_stat(sp, p, true);
+                p->fts_flags |= FTS_FOLLOWED;
                 if (p->fts_info == FTS_D && !ISSET(FTS_NOCHDIR)) {
-                        if ((p->fts_symfd = diropen (sp, ".")) < 0) {
+                        if ((p->fts_symfd = diropen (sp, ".", false)) < 0) {
                                 p->fts_errno = errno;
                                 p->fts_info = FTS_ERR;
                         } else
@@ -1061,8 +1072,10 @@ next: ;
                         goto next;
                 if (p->fts_instr == FTS_FOLLOW) {
                         p->fts_info = fts_stat(sp, p, true);
+                        p->fts_flags |= FTS_FOLLOWED;
                         if (p->fts_info == FTS_D && !ISSET(FTS_NOCHDIR)) {
-                                if ((p->fts_symfd = diropen (sp, ".")) < 0) {
+                                if ((p->fts_symfd
+                                     = diropen (sp, ".", false)) < 0) {
                                         p->fts_errno = errno;
                                         p->fts_info = FTS_ERR;
                                 } else
@@ -1140,11 +1153,28 @@ cd_dot_dot:
                         SET(FTS_STOP);
                 }
         } else if (p->fts_flags & FTS_SYMFOLLOW) {
-                if (FCHDIR(sp, p->fts_symfd)) {
-                        p->fts_errno = errno;
-                        SET(FTS_STOP);
+                if (ISSET(FTS_CWDFD)) {
+                        /* The descriptor pushed on the ring when changing
+                           into P refers to the same directory as
+                           fts_symfd, so discard it.  It is not there if
+                           the change failed, and the ring is empty if
+                           deeper levels displaced it.  */
+                        if (!(p->fts_flags & FTS_DONTCHDIR)
+                            && ! i_ring_empty (&sp->fts_fd_ring)) {
+                                int fd = i_ring_pop (&sp->fts_fd_ring);
+                                if (0 <= fd)
+                                        close (fd);
+                        }
+                        /* fts_symfd becomes the virtual working directory,
+                           so it must not be closed here.  */
+                        cwd_advance_fd (sp, p->fts_symfd, false);
+                } else {
+                        if (FCHDIR(sp, p->fts_symfd)) {
+                                p->fts_errno = errno;
+                                SET(FTS_STOP);
+                        }
+                        (void)close(p->fts_symfd);
                 }
-                (void)close(p->fts_symfd);
         } else if (!(p->fts_flags & FTS_DONTCHDIR) &&
                    fts_safe_changedir(sp, p->fts_parent, -1, "..")) {
                 p->fts_errno = errno;
@@ -1202,9 +1232,21 @@ FTS_CHILDREN (FTSOBJ *sp, int instr)
         if (ISSET(FTS_STOP))
                 return (NULL);
 
-        /* Return logical hierarchy of user's arguments. */
-        if (p->fts_info == FTS_INIT)
+        /* Return logical hierarchy of user's arguments.  Without a
+           comparison function, fts_open defers the stat calls of all
+           roots but the first, and fts_read does them as it reaches each
+           root.  Unless the application asked to defer them, do them
+           now.  */
+        if (p->fts_info == FTS_INIT) {
+                if (instr != FTS_NAMEONLY && !ISSET(FTS_DEFER_STAT))
+                        for (FTSENTRY *r = p->fts_link; r != NULL;
+                             r = r->fts_link)
+                                if (r->fts_info == FTS_NSOK
+                                    && (r->fts_statp->st_size
+                                        == FTS_STAT_REQUIRED))
+                                        r->fts_info = fts_stat(sp, r, false);
                 return (p->fts_link);
+        }
 
         /*
          * If not a directory being visited in pre-order, stop here.  Could
@@ -1235,7 +1277,7 @@ FTS_CHILDREN (FTSOBJ *sp, int instr)
             ISSET(FTS_NOCHDIR))
                 return (sp->fts_child = fts_build(sp, instr));
 
-        int fd = diropen (sp, ".");
+        int fd = diropen (sp, ".", false);
         if (fd < 0)
                 return (sp->fts_child = NULL);
         sp->fts_child = fts_build(sp, instr);
@@ -1316,6 +1358,7 @@ set_stat_type (struct STRUCT_STAT *st, unsigned int dtype)
                    ? sp->fts_cwd_fd : AT_FDCWD),                \
                   file,                                         \
                   (((ISSET(FTS_PHYSICAL)                        \
+                     && ! (cur->fts_flags & FTS_FOLLOWED)       \
                      && ! (ISSET(FTS_COMFOLLOW)                 \
                            && cur->fts_level == FTS_ROOTLEVEL)) \
                     ? O_NOFOLLOW : 0)),                         \
@@ -1420,8 +1463,11 @@ fts_build (register FTSOBJ *sp, int type)
            choice: we must read all entries into memory before calling that
            function.  But when no such function is specified, we can read
            entries in batches that are large enough to help us with inode-
-           sorting, yet not so large that we risk exhausting memory.  */
-        size_t max_entries = sp->fts_compar ? SIZE_MAX : FTS_MAX_READDIR_ENTRIES;
+           sorting, yet not so large that we risk exhausting memory.
+           fts_children has no choice either, since it returns the whole
+           list to the application.  */
+        size_t max_entries = (sp->fts_compar != NULL || type != BREAD
+                              ? SIZE_MAX : FTS_MAX_READDIR_ENTRIES);
 
         /*
          * If we're going to need to stat anything or we want to descend
@@ -1559,14 +1605,15 @@ mem1: ;
                         maxlen = sp->fts_pathlen - len;
                 }
 
-                size_t new_len = len + d_namelen;
-                if (new_len < len) {
+                if (INT_ADD_WRAPV (len, d_namelen, &p->fts_pathlen)) {
                         /*
-                         * In the unlikely event that we would end up
-                         * with a file name longer than SIZE_MAX, free up
+                         * For !_LIBC In the unlikely event that we would end
+                         * up with a file name longer than SIZE_MAX, free up
                          * the current structure and the structures already
                          * allocated, then error out with ENAMETOOLONG.
-                         */
+                         *
+                         * However, for _LIBC the FTSENT::fts_pathlen is an
+                         * unsigned short, so it can wrap around here.  */
                         free(FTSENT_WRAPPER(p));
                         fts_lfree(head);
                         closedir_and_clear(FTSENT_DIRP(cur));
@@ -1577,7 +1624,6 @@ mem1: ;
                 }
                 p->fts_level = level;
                 p->fts_parent = sp->fts_cur;
-                p->fts_pathlen = new_len;
 
                 /* Store dirent.d_ino, in case we need to sort
                    entries before processing them.  */
@@ -1615,6 +1661,16 @@ mem1: ;
                            to caller, when possible.  */
                         set_stat_type (p->fts_statp, D_TYPE (dp));
                         fts_set_stat_required(p, !skip_stat);
+                        /* fts_read does the deferred stat before it
+                           returns the entry, but fts_children returns the
+                           list as is, so unless the application asked to
+                           defer it, do it now.  This needs the directory
+                           to be the working directory, which it is not if
+                           the FTS_NOSTAT leaf optimization avoided the
+                           chdir.  */
+                        if (type == BCHILD && !skip_stat && descend
+                            && !ISSET(FTS_DEFER_STAT))
+                                p->fts_info = fts_stat(sp, p, false);
                 } else {
                         p->fts_info = fts_stat(sp, p, false);
                 }
@@ -1989,8 +2045,14 @@ fts_alloc (FTSOBJ *sp, const char *name, register size_t namelen)
 #else
 	/*
 	 * For glibc, we use a wrapper struct to provide the extra required
-	 * fields without changing the FSENT layout.
+	 * fields without changing the FSENT layout.  That layout also keeps
+	 * fts_namelen and fts_pathlen as unsigned short, so reject a name
+	 * that does not fit (only fts_open root arguments can be that long).
 	 */
+	if (namelen > USHRT_MAX) {
+		__set_errno (ENAMETOOLONG);
+		return (NULL);
+	}
 	len += sizeof (struct FTSENT_wrapper);
 	struct FTSENT_wrapper *wrapper = malloc(len);
 	if (wrapper == NULL)
@@ -2044,18 +2106,15 @@ static bool
 internal_function
 fts_palloc (FTSOBJ *sp, size_t more)
 {
-        size_t new_len = sp->fts_pathlen + more + 256;
-
         /*
-         * See if fts_pathlen would overflow.
+         * See if fts_pathlen, an int in an FTS, would overflow.
          */
-        if (new_len < sp->fts_pathlen) {
+        if (INT_ADD_WRAPV (sp->fts_pathlen, more + 256, &sp->fts_pathlen)) {
                 free(sp->fts_path);
                 sp->fts_path = NULL;
                 __set_errno (ENAMETOOLONG);
                 return false;
         }
-        sp->fts_pathlen = new_len;
         char *p = realloc(sp->fts_path, sp->fts_pathlen);
         if (p == NULL) {
                 free(sp->fts_path);
@@ -2160,19 +2219,24 @@ fts_safe_changedir (FTSOBJ *sp, FTSENTRY *p, int fd, char const *dir)
               }
           }
 
+        /* P was reached through a symbolic link at the application's
+           request (FTS_FOLLOW), so it must be followed again here.  */
+        bool follow = ! is_dotdot && (p->fts_flags & FTS_FOLLOWED);
+
         int newfd = fd;
-        if (fd < 0 && (newfd = diropen (sp, dir)) < 0)
+        if (fd < 0 && (newfd = diropen (sp, dir, follow)) < 0)
           return -1;
 
         /* The following dev/inode check is necessary if we're doing a
            "logical" traversal (through symlinks, a la chown -L), if the
-           system lacks O_NOFOLLOW support, or if we're changing to ".."
+           system lacks O_NOFOLLOW support, if we're following a symlink
+           at the application's request, or if we're changing to ".."
            (but not via a popped file descriptor).  When changing to the
            name "..", O_NOFOLLOW can't help.  In general, when the target is
            not "..", diropen's use of O_NOFOLLOW ensures we don't mistakenly
            follow a symlink, so we can avoid the expense of this fstat.  */
         int ret;
-        if (ISSET(FTS_LOGICAL) || ! HAVE_WORKING_O_NOFOLLOW
+        if (ISSET(FTS_LOGICAL) || ! HAVE_WORKING_O_NOFOLLOW || follow
             || (dir && streq (dir, "..")))
           {
             struct STRUCT_STAT sb;

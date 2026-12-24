@@ -5806,6 +5806,12 @@ erfc 0x1.a8f7bfbd15495p+4
 # the next value generates larger error bounds on x86_64 (binary64)
 erfc 0x1.3ffcbf39febb4p+0
 
+erfc 0x1.9d9af563b360dp+4
+erfc 0x1.9d9af563b360ep+4
+erfc 0x1.9da0115479bf1p+4
+erfc 0x1.9da8686f7a64cp+4
+erfc 0x1.9db1bb14cd932p+4
+
 exp 0
 exp -0
 exp 1
@@ -8457,6 +8463,12 @@ pow -0x1.7ac7cp+5 23
 # BZ #33411 and BZ #33563.
 pow 0x1p+16384 1.0
 
+# BZ #35141
+pow 2 0x1p-6
+
+# BZ #35142
+pow 2 0x1p-9
+
 pown 0 0
 pown 0 -0
 pown -0 0
@@ -9141,6 +9153,12 @@ powr 0xd.73035p-4 -0x1.47bb8p+8
 powr 0x1.059c76p+0 0x1.ff80bep+11
 powr 0x1.7ac7cp+5 23
 
+# BZ #35141
+powr 2 0x1p-6
+
+# BZ #35142
+powr 2 0x1p-9
+
 rootn 0 1
 rootn 0 2
 rootn 0 3
@@ -9661,6 +9679,14 @@ sinh 0x2.c5d37700c6bb03a6c24b6c9b494cp+12
 sinh 0x2.c5d37700c6bb03a6c24b6c9b494ep+12
 # the next value generates larger error bounds on x86_64 (binary64)
 sinh -0x1.633c62890fa14p+9
+sinh 0x1.2b4f4e0bb49c9p+5
+sinh -0x1.2b4f4e0bb49c9p+5
+sinh 0x1.2ac43fb6d3abap+5
+sinh -0x1.2ac43fb6d3abap+5
+sinh 0x1.b7efa91915c95p-2
+sinh -0x1.b7efa91915c95p-2
+sinh 0x1.92a5c27afbe82p+4
+sinh -0x1.92a5c27afbe82p+4
 
 sinpi 0
 sinpi -0

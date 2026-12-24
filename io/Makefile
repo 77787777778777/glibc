@@ -198,10 +198,17 @@ tests := \
   tst-fstatat \
   tst-fts \
   tst-fts-bz22944 \
+  tst-fts-bz34782 \
+  tst-fts-bz34782-root \
+  tst-fts-bz35172 \
+  tst-fts-children-large \
+  tst-fts-cwdfd-follow \
+  tst-fts-follow \
   tst-fts-lfs \
   tst-fts-newflags \
   tst-ftw-bz26353 \
   tst-ftw-bz28126 \
+  tst-ftw-bz33085 \
   tst-ftw-lnk \
   tst-futimens \
   tst-futimes \

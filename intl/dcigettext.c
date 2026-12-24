@@ -591,10 +591,10 @@ DCIGETTEXT (const char *domainname, const char *msgid1, const char *msgid2,
 	    *cp++ = *categoryvalue++;
 	  *cp = '\0';
 
-	  /* When this is a SUID binary we must not allow accessing files
-	     outside the dedicated directories.  */
-	  if (ENABLE_SECURE && IS_PATH_WITH_DIR (single_locale))
-	    /* Ignore this entry.  */
+	  /* Do not allow accessing files outside the dedicated
+	     directories.  */
+	  if (IS_PATH_WITH_DIR (single_locale)
+	      || strcmp (single_locale, "..") == 0)
 	    continue;
 	}
 
@@ -1481,7 +1481,17 @@ get_output_charset (struct binding *domainbinding)
 
       if (!output_charset_cached)
 	{
-	  const char *value = getenv ("OUTPUT_CHARSET");
+	  /* OUTPUT_CHARSET selects the iconv target of every translated
+	     message, including translated printf format strings.  Re-encoding
+	     into a non-ASCII-compatible charset (ISO-2022-*, EBCDIC) can turn
+	     ordinary letters into '%' directives, so an AT_SECURE program must
+	     not let its caller choose it (the variable is also listed in
+	     UNSECURE_ENVVARS).  */
+# ifdef _LIBC
+	  const char *value = __libc_secure_getenv ("OUTPUT_CHARSET");
+# else
+	  const char *value = ENABLE_SECURE ? NULL : getenv ("OUTPUT_CHARSET");
+# endif
 
 	  if (value != NULL && value[0] != '\0')
 	    {

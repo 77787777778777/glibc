@@ -2658,7 +2658,6 @@ mremap_chunk (mchunkptr p, size_t new_size)
   bool is_hp = mmap_is_hp (p);
   size_t pagesize = is_hp ? mp_.hp_pagesize : GLRO (dl_pagesize);
   INTERNAL_SIZE_T offset = mmap_base_offset (p);
-  INTERNAL_SIZE_T size = chunksize (p);
   char *cp;
 
   assert (chunk_is_mmapped (p));
@@ -2678,7 +2677,7 @@ mremap_chunk (mchunkptr p, size_t new_size)
     return p;
 
   cp = (char *) __mremap ((char *) block, total_size, new_size,
-                          MREMAP_MAYMOVE);
+			  MREMAP_MAYMOVE);
 
   if (cp == MAP_FAILED)
     return NULL;
@@ -2691,8 +2690,8 @@ mremap_chunk (mchunkptr p, size_t new_size)
   p = mmap_set_chunk ((uintptr_t) cp, new_size, offset, is_hp);
 
   INTERNAL_SIZE_T new;
-  new = atomic_fetch_add_relaxed (&mp_.mmapped_mem, new_size - size - offset)
-        + new_size - size - offset;
+  new = atomic_fetch_add_relaxed (&mp_.mmapped_mem, new_size - total_size)
+	+ new_size - total_size;
   atomic_max (&mp_.max_mmapped_mem, new);
   return p;
 }
@@ -3128,7 +3127,10 @@ libc_hidden_def (__libc_malloc)
 static void __attribute_noinline__
 tcache_free_init (void *mem)
 {
+  /* Preserve errno in case malloc in tcache_init sets it.  */
+  int err = errno;
   tcache_init (NULL);
+  __set_errno (err);
   __libc_free (mem);
 }
 
@@ -3256,7 +3258,7 @@ __libc_realloc (void *oldmem, size_t bytes)
       if (newmem == NULL)
         return NULL;              /* propagate failure */
 
-      memcpy (newmem, oldmem, oldsize - CHUNK_HDR_SZ);
+      memcpy (newmem, oldmem, usable);
       munmap_chunk (oldp);
       return newmem;
     }

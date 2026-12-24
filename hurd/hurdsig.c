@@ -391,44 +391,31 @@ _hurd_sigstate_set_global_rcv (struct hurd_sigstate *ss)
 }
 libc_hidden_def (_hurd_sigstate_set_global_rcv)
 
-/* Thread identity for the wrapper's owner records, without a port
-   right: __mach_thread_self() takes a send uref per call (a trap),
-   which the wrappers previously leaked on every lock/unlock until
-   urefs saturated and copyout failed.  The TLS sigstate's thread
-   port is cached, but reading it here would recurse into
-   sigstate creation before TLS is ready, so fall back to the trap
-   and drop the reference there.  Only ever stored under ss->lock:
-   a pre-lock store races every contender and falsifies the
-   holder's record. */
+/* Thread identity for the wrapper's owner records, without keeping a port
+   right: __mach_thread_self() gives a send uref per call (a trap), which has
+   to be dropped at once, or what is left of it outlives the thread as a dead
+   name.  The name stays, as the thread's creator holds a right of its own,
+   so it is the same on every call.  The TLS sigstate's thread port saves the
+   trap once it is there; reading it through _hurd_self_sigstate would recurse
+   into sigstate creation.  Only ever stored under ss->lock: a pre-lock store
+   races every contender and falsifies the holder's record. */
 static thread_t
 sigstate_self_thread (void)
 {
-  struct hurd_sigstate *self_ss;
-  /* Pre-TLS, THREAD_SELF itself is not valid yet; take the trap
-     fallback rather than dereferencing a null TCB. */
-  if (__LIBC_NO_TLS ())
-    {
-      thread_t self = __mach_thread_self ();
-      __mach_port_deallocate (__mach_task_self (), self);
-      return self;
-    }
-  self_ss = THREAD_GETMEM (THREAD_SELF, _hurd_sigstate);
-  if (self_ss != NULL)
-    return self_ss->thread;
-  {
-    /* No sigstate yet: cache one trap name for this thread's
-       lifetime (one uref, never freed).  Minting and dropping a
-       name per call lets it be recycled for an unrelated port,
-       so records from different calls could disagree about the
-       same thread.  The cached name still differs from the
-       stored kernel_thread name: attribution here is
-       self-consistent only, never a false owner.  */
-    static __thread thread_t cached_self;
+  thread_t self;
 
-    if (cached_self == MACH_PORT_NULL)
-      cached_self = __mach_thread_self ();
-    return cached_self;
-  }
+  /* Pre-TLS, THREAD_SELF itself is not valid yet.  */
+  if (! __LIBC_NO_TLS ())
+    {
+      struct hurd_sigstate *self_ss
+	= THREAD_GETMEM (THREAD_SELF, _hurd_sigstate);
+      if (self_ss != NULL)
+	return self_ss->thread;
+    }
+
+  self = __mach_thread_self ();
+  __mach_port_deallocate (__mach_task_self (), self);
+  return self;
 }
 
 /* Lock/unlock a hurd_sigstate structure.  If the accessors below require

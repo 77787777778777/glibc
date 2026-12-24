@@ -225,6 +225,9 @@ endif
 
 ifeq ($(subdir),socket)
 sysdep_headers += net/ethernet.h net/if_ether.h net/route.h
+tests += tst-recvmsg-rights
+$(objpfx)tst-recvmsg-rights: $(common-objpfx)hurd/libhurduser.so \
+			     $(common-objpfx)mach/libmachuser.so
 endif
 
 ifeq ($(subdir),nis)

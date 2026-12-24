@@ -17,6 +17,7 @@
 
 #include <errno.h>
 #include <string.h>
+#include <sys/param.h>
 #include <sys/socket.h>
 
 #include <hurd.h>
@@ -192,8 +193,26 @@ __libc_recvmsg (int fd, struct msghdr *message, int flags)
 	/* SCM_RIGHTS support.  */
 	/* The fd's flags are passed in the control data.  */
 	int *fds = (int *) CMSG_DATA (cmsg);
-	nfds = (cmsg->cmsg_len - CMSG_ALIGN (sizeof (struct cmsghdr)))
-	       / sizeof (int);
+	char *end = (char *) message->msg_control + message->msg_controllen;
+	size_t claimed, room, take, used;
+
+	/* The control data is the sender's: take no more descriptors than
+	   there is room for in MESSAGE, nor than there are ports left.  What
+	   is over is cut off, as when the buffer is too small.  A header may
+	   fit where not even the start of its data does.  */
+	claimed = (cmsg->cmsg_len < CMSG_LEN (0) ? 0
+		   : (cmsg->cmsg_len - CMSG_LEN (0)) / sizeof (int));
+	room = (char *) fds < end ? (end - (char *) fds) / sizeof (int) : 0;
+	take = MIN (MIN (claimed, room), nports - i);
+	nfds = take;
+	if (take < claimed)
+	  {
+	    cmsg->cmsg_len = CMSG_LEN (take * sizeof (int));
+	    used = ((char *) cmsg + cmsg->cmsg_len
+		    - (char *) message->msg_control);
+	    message->msg_controllen = MIN (message->msg_controllen, used);
+	    message->msg_flags |= MSG_CTRUNC;
+	  }
 
 	for (j = 0; j < nfds; j++)
 	  {
@@ -226,7 +245,8 @@ __libc_recvmsg (int fd, struct msghdr *message, int flags)
   return (buf - data);
 
 cleanup:
-  /* Clean up all the file descriptors from port 0 to i-1.  */
+  /* Clean up all the file descriptors from port 0 to i-1, and release the
+     ports for which there is none.  */
   if (nports > 0)
     {
       ii = 0;
@@ -241,12 +261,14 @@ cleanup:
 		     / sizeof (int);
 	      for (j = 0; j < nfds && ii < i; j++, ii++, newfds++)
 	      {
+		/* Closing releases the descriptor's port.  */
 		_hurd_fd_close (_hurd_fd_get (opened_fds[newfds]));
-		__mach_port_deallocate (__mach_task_self (), newports[newfds]);
 		__mach_port_deallocate (__mach_task_self (), ports[ii]);
 	      }
 	    }
 	}
+      for (; i < nports; i++)
+	__mach_port_deallocate (__mach_task_self (), ports[i]);
     }
 
   __vm_deallocate (__mach_task_self (), (vm_address_t) cdata, clen);

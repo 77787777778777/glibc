@@ -246,10 +246,11 @@ __lll_robust_abstimed_lock (void *ptr,
           else if (mlsec > wait_time)
             mlsec = wait_time;
 
-          int res = __lll_timed_wait (iptr, val, mlsec, flags);
-          if (res == KERN_TIMEDOUT)
-            return ETIMEDOUT;
-          else if (wait_time < MAX_WAIT_TIME)
+          /* A slice at a time, to see whether the owner died.  The end of
+             a slice is not the end of the time: compute_reltime says
+             when that is.  */
+          __lll_timed_wait (iptr, val, mlsec, flags);
+          if (wait_time < MAX_WAIT_TIME)
             wait_time <<= 1;
         }
     }

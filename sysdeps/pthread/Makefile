@@ -277,6 +277,7 @@ tests += \
   tst-thrd-sleep \
   tst-timedwait-early \
   tst-timedwait-far \
+  tst-timedwait-robust \
   tst-tsd1 \
   tst-tsd2 \
   tst-tsd5 \

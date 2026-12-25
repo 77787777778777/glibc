@@ -40,6 +40,17 @@ struct hurd_fd
        the same io object but which never returns EBACKGROUND; when not,
        this is nil.  */
     struct hurd_port ctty;
+
+    /* Where the server's answer to an earlier select or poll will arrive,
+       when it had not come by the time that call ended; otherwise nil.  The
+       server is not asked again before.  Locked by port.lock.  */
+    mach_port_t select_reply;
+    /* Whether that answer has been waited for in vain.  Calls do not wait
+       for it any more.  Locked by port.lock.  */
+    int select_silent;
+    /* Counts the changes of `port', for a call which wants to leave its
+       reply port in `select_reply'.  Locked by port.lock.  */
+    unsigned int port_changes;
   };
 
 
@@ -225,6 +236,24 @@ __hurd_sockfail (int fd, int flags, error_t err)
    Does no locking or unlocking.  */
 
 extern void _hurd_port2fd (struct hurd_fd *fd, io_t port, int flags);
+
+#ifdef _LIBC
+# if IS_IN (libc)
+/* To be called with D locked, before its port is replaced or cleared: what
+   the server of the old one still has to answer is of no interest then.  */
+static inline void
+_hurd_fd_forget_select (struct hurd_fd *d)
+{
+  ++d->port_changes;
+  d->select_silent = 0;
+  if (d->select_reply != MACH_PORT_NULL)
+    {
+      __mach_port_destroy (__mach_task_self (), d->select_reply);
+      d->select_reply = MACH_PORT_NULL;
+    }
+}
+# endif
+#endif
 
 /* Allocate a new file descriptor and install PORT in it (doing any
    appropriate ctty magic); consumes a user reference on PORT.  FLAGS are

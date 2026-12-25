@@ -205,8 +205,18 @@ _hurd_select (int nfds,
 	    }
 	}
 
-      lastfd = i - 1;
-      firstfd = i == 0 ? lastfd : 0;
+      /* When every descriptor is negative or bad there is nothing to ask,
+	 and we wait as without descriptors.  */
+      for (i = 0; i < nfds; ++i)
+	if (d[i].type != 0 && d[i].type != SELECT_ERROR)
+	  break;
+      if (i < nfds)
+	{
+	  firstfd = 0;
+	  lastfd = nfds - 1;
+	}
+      else
+	firstfd = lastfd = -1;
     }
   else
     {
@@ -550,11 +560,14 @@ _hurd_select (int nfds,
       __mach_port_destroy (__mach_task_self (), sigport);
     }
 
-  if ((firstfd == -1 && sigport == MACH_PORT_NULL)
-      || ((firstfd != lastfd || sigport != MACH_PORT_NULL) && portset != MACH_PORT_NULL))
+  if (portset != sigport
+      && ((firstfd == -1 && sigport == MACH_PORT_NULL)
+	  || ((firstfd != lastfd || sigport != MACH_PORT_NULL)
+	      && portset != MACH_PORT_NULL)))
     /* Destroy PORTSET, but only if it's not actually the reply port for a
        single descriptor (in which case it's destroyed in the previous loop;
-       not doing it here is just a bit more efficient).  */
+       not doing it here is just a bit more efficient), nor SIGPORT, which
+       is destroyed above.  */
     __mach_port_destroy (__mach_task_self (), portset);
 
   if (err)

@@ -38,6 +38,33 @@ reltime_ms (const struct timespec *left)
   return (int)(left->tv_sec * 1000 + (left->tv_nsec + 999999) / 1000000);
 }
 
+/* The time left of a wait of LENGTH which began at FROM on CLK, as
+   reltime_ms gives it.  LENGTH is not added to FROM: it may be the longest
+   there is.  */
+static inline int
+reltime_left (const struct timespec *from, const struct timespec *length,
+	      clockid_t clk)
+{
+  struct timespec now, left;
+  __clock_gettime (clk, &now);
+
+  left.tv_sec = length->tv_sec - (now.tv_sec - from->tv_sec);
+  left.tv_nsec = length->tv_nsec - (now.tv_nsec - from->tv_nsec);
+
+  if (left.tv_nsec < 0)
+    {
+      --left.tv_sec;
+      left.tv_nsec += 1000000000;
+    }
+  else if (left.tv_nsec >= 1000000000)
+    {
+      ++left.tv_sec;
+      left.tv_nsec -= 1000000000;
+    }
+
+  return reltime_ms (&left);
+}
+
 /* Convert an absolute timeout in nanoseconds to a relative
    timeout in milliseconds, as reltime_ms does.  */
 static inline int __attribute__ ((gnu_inline))

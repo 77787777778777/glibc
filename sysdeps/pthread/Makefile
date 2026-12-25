@@ -278,6 +278,7 @@ tests += \
   tst-timedwait-early \
   tst-timedwait-far \
   tst-timedwait-robust \
+  tst-timedwait-select \
   tst-timedwait-sleep \
   tst-tsd1 \
   tst-tsd2 \

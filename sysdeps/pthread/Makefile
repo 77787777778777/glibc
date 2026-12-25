@@ -276,6 +276,7 @@ tests += \
   tst-thrd-detach \
   tst-thrd-sleep \
   tst-timedwait-early \
+  tst-timedwait-far \
   tst-tsd1 \
   tst-tsd2 \
   tst-tsd5 \

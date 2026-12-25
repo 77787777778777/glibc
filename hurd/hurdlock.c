@@ -17,41 +17,12 @@
    <https://www.gnu.org/licenses/>.  */
 
 #include "hurdlock.h"
+#include <reltime-ms.h>
 #include <hurd.h>
 #include <hurd/hurd.h>
 #include <time.h>
 #include <errno.h>
 #include <unistd.h>
-
-/* The longest wait asked of the kernel at once, in milliseconds.  Not
-   INT_MAX: GNU Mach turns milliseconds into ticks in 32 bits, which at 100
-   ticks a second wraps from 42949673 ms on.  */
-#define MAX_WAIT_AT_ONCE	(60 * 60 * 1000)
-
-/* Convert an absolute timeout in nanoseconds to a relative
-   timeout in milliseconds, rounded up and at most MAX_WAIT_AT_ONCE.  -1 if
-   the deadline is reached.  */
-static inline int __attribute__ ((gnu_inline))
-compute_reltime (const struct timespec *abstime, clockid_t clk)
-{
-  struct timespec ts;
-  __clock_gettime (clk, &ts);
-
-  ts.tv_sec = abstime->tv_sec - ts.tv_sec;
-  ts.tv_nsec = abstime->tv_nsec - ts.tv_nsec;
-
-  if (ts.tv_nsec < 0)
-    {
-      --ts.tv_sec;
-      ts.tv_nsec += 1000000000;
-    }
-
-  if (ts.tv_sec < 0 || (ts.tv_sec == 0 && ts.tv_nsec == 0))
-    return -1;
-  if (ts.tv_sec >= MAX_WAIT_AT_ONCE / 1000)
-    return MAX_WAIT_AT_ONCE;
-  return (int)(ts.tv_sec * 1000 + (ts.tv_nsec + 999999) / 1000000);
-}
 
 int
 __lll_abstimed_wait (void *ptr, int val,

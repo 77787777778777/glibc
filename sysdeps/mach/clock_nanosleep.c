@@ -21,29 +21,54 @@
 #include <time.h>
 #include <unistd.h>
 #include <posix-timer.h>
+#include <reltime-ms.h>
 #include <shlib-compat.h>
 #include <sysdep-cancel.h>
 
+/* The time left of a sleep of REQ which began at FROM on CLOCK_ID.  With
+   FROM zero, REQ is the time of the clock at which the sleep ends.  */
+static void
+time_left (clockid_t clock_id, const struct timespec *from,
+	   const struct timespec *req, struct timespec *left)
+{
+  struct timespec now, gone;
+
+  __clock_gettime (clock_id, &now);
+  timespec_sub (&gone, &now, from);
+  timespec_sub (left, req, &gone);
+}
+
 static int
-nanosleep_call (clockid_t clock_id, const struct timespec *req, struct timespec *rem)
+nanosleep_call (clockid_t clock_id, const struct timespec *from,
+		const struct timespec *req, struct timespec *rem)
 {
   mach_port_t recv;
-  struct timespec before;
+  struct timespec left;
   error_t err;
-
-  const mach_msg_timeout_t ms
-    = req->tv_sec * 1000
-    + (req->tv_nsec + 999999) / 1000000;
+  int mlsec;
 
   recv = __mach_reply_port ();
 
-  if (rem != NULL)
-    __clock_gettime (clock_id, &before);
+  time_left (clock_id, from, req, &left);
+  mlsec = reltime_ms (&left);
 
-  int cancel_oldtype = LIBC_CANCEL_ASYNC();
-  err = __mach_msg (NULL, MACH_RCV_MSG|MACH_RCV_TIMEOUT|MACH_RCV_INTERRUPT,
-                    0, 0, recv, ms, MACH_PORT_NULL);
-  LIBC_CANCEL_RESET (cancel_oldtype);
+  /* The wait is cut, and the kernel may end it up to a tick early: wait
+     again until there is no time left.  A sleep of no time still calls
+     mach_msg, where it can be cancelled.  */
+  do
+    {
+      int cancel_oldtype = LIBC_CANCEL_ASYNC();
+      err = __mach_msg (NULL, MACH_RCV_MSG|MACH_RCV_TIMEOUT|MACH_RCV_INTERRUPT,
+			0, 0, recv, mlsec < 0 ? 0 : mlsec, MACH_PORT_NULL);
+      LIBC_CANCEL_RESET (cancel_oldtype);
+
+      if (err != EMACH_RCV_TIMED_OUT)
+	break;
+
+      time_left (clock_id, from, req, &left);
+      mlsec = reltime_ms (&left);
+    }
+  while (mlsec >= 0);
 
   __mach_port_destroy (mach_task_self (), recv);
 
@@ -51,10 +76,10 @@ nanosleep_call (clockid_t clock_id, const struct timespec *req, struct timespec 
     {
       if (rem != NULL)
 	{
-	  struct timespec after, elapsed;
-	  __clock_gettime (clock_id, &after);
-	  timespec_sub (&elapsed, &after, &before);
-	  timespec_sub (rem, req, &elapsed);
+	  time_left (clock_id, from, req, &left);
+	  if (left.tv_sec < 0)
+	    left.tv_sec = left.tv_nsec = 0;
+	  *rem = left;
 	}
 
       return EINTR;
@@ -76,39 +101,20 @@ __clock_nanosleep (clockid_t clock_id, int flags, const struct timespec *req,
       || (flags != 0 && flags != TIMER_ABSTIME))
     return EINVAL;
 
-  struct timespec now;
+  struct timespec from = { 0, 0 };
 
-  /* If we got an absolute time, remap it.  */
   if (flags == TIMER_ABSTIME)
+    /* Make sure we are not modifying the struct pointed to by REM.  */
+    rem = NULL;
+  else
     {
-      long int nsec;
-      long int sec;
-
-      /* Make sure we use safe data types.  */
-      assert (sizeof (sec) >= sizeof (now.tv_sec));
-
-      /* Get the current time for this clock.  */
-      if (__clock_gettime (clock_id, &now) != 0)
+      /* A relative sleep is not to be moved by setting the clock.  */
+      clock_id = CLOCK_MONOTONIC;
+      if (__clock_gettime (clock_id, &from) != 0)
 	return errno;
-
-      /* Compute the difference.  */
-      nsec = req->tv_nsec - now.tv_nsec;
-      sec = req->tv_sec - now.tv_sec - (nsec < 0);
-      if (sec < 0)
-	/* The time has already elapsed.  */
-	return 0;
-
-      now.tv_sec = sec;
-      now.tv_nsec = nsec + (nsec < 0 ? 1000000000 : 0);
-
-      /* From now on this is our time.  */
-      req = &now;
-
-      /* Make sure we are not modifying the struct pointed to by REM.  */
-      rem = NULL;
     }
 
-  return nanosleep_call (clock_id, req, rem);
+  return nanosleep_call (clock_id, &from, req, rem);
 }
 libc_hidden_def (__clock_nanosleep)
 versioned_symbol (libc, __clock_nanosleep, clock_nanosleep, GLIBC_2_17);

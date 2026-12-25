@@ -24,7 +24,7 @@
 #include <unistd.h>
 
 /* Convert an absolute timeout in nanoseconds to a relative
-   timeout in milliseconds.  */
+   timeout in milliseconds, rounded up.  -1 if the deadline is reached.  */
 static inline int __attribute__ ((gnu_inline))
 compute_reltime (const struct timespec *abstime, clockid_t clk)
 {
@@ -40,7 +40,9 @@ compute_reltime (const struct timespec *abstime, clockid_t clk)
       ts.tv_nsec += 1000000000;
     }
 
-  return ts.tv_sec < 0 ? -1 : (int)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+  if (ts.tv_sec < 0 || (ts.tv_sec == 0 && ts.tv_nsec == 0))
+    return -1;
+  return (int)(ts.tv_sec * 1000 + (ts.tv_nsec + 999999) / 1000000);
 }
 
 int
@@ -50,8 +52,18 @@ __lll_abstimed_wait (void *ptr, int val,
   if (clk != CLOCK_REALTIME && clk != CLOCK_MONOTONIC)
     return EINVAL;
 
-  int mlsec = compute_reltime (tsp, clk);
-  return mlsec < 0 ? KERN_TIMEDOUT : __lll_timed_wait (ptr, val, mlsec, flags);
+  /* The kernel counts in ticks and may end a wait early: the time is out
+     only once the deadline is reached.  */
+  while (1)
+    {
+      int mlsec = compute_reltime (tsp, clk);
+      if (mlsec < 0)
+        return KERN_TIMEDOUT;
+
+      int err = __lll_timed_wait (ptr, val, mlsec, flags);
+      if (err != KERN_TIMEDOUT)
+        return err;
+    }
 }
 
 int
@@ -61,8 +73,18 @@ __lll_abstimed_wait_intr (void *ptr, int val,
   if (clk != CLOCK_REALTIME && clk != CLOCK_MONOTONIC)
     return EINVAL;
 
-  int mlsec = compute_reltime (tsp, clk);
-  return mlsec < 0 ? KERN_TIMEDOUT : __lll_timed_wait_intr (ptr, val, mlsec, flags);
+  /* The kernel counts in ticks and may end a wait early: the time is out
+     only once the deadline is reached.  */
+  while (1)
+    {
+      int mlsec = compute_reltime (tsp, clk);
+      if (mlsec < 0)
+        return KERN_TIMEDOUT;
+
+      int err = __lll_timed_wait_intr (ptr, val, mlsec, flags);
+      if (err != KERN_TIMEDOUT)
+        return err;
+    }
 }
 libc_hidden_def (__lll_abstimed_wait_intr)
 
@@ -73,9 +95,18 @@ __lll_abstimed_xwait (void *ptr, int lo, int hi,
   if (clk != CLOCK_REALTIME && clk != CLOCK_MONOTONIC)
     return EINVAL;
 
-  int mlsec = compute_reltime (tsp, clk);
-  return mlsec < 0 ? KERN_TIMEDOUT : __lll_timed_xwait (ptr, lo, hi, mlsec,
-	                                              flags);
+  /* The kernel counts in ticks and may end a wait early: the time is out
+     only once the deadline is reached.  */
+  while (1)
+    {
+      int mlsec = compute_reltime (tsp, clk);
+      if (mlsec < 0)
+        return KERN_TIMEDOUT;
+
+      int err = __lll_timed_xwait (ptr, lo, hi, mlsec, flags);
+      if (err != KERN_TIMEDOUT)
+        return err;
+    }
 }
 
 int
@@ -96,8 +127,9 @@ __lll_abstimed_lock (void *ptr,
         return EINVAL;
 
       int mlsec = compute_reltime (tsp, clk);
-      if (mlsec < 0 || __lll_timed_wait (ptr, 2, mlsec, flags) == KERN_TIMEDOUT)
+      if (mlsec < 0)
         return ETIMEDOUT;
+      __lll_timed_wait (ptr, 2, mlsec, flags);
     }
 }
 libc_hidden_def (__lll_abstimed_lock)

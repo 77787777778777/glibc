@@ -520,8 +520,11 @@ retry:
 	/* Make sure the dtable can hold NEWFD.  */
 #define EXPAND_DTABLE(newfd)						      \
 	({								      \
-	  if ((unsigned int)newfd >= dtablesize				      \
-	      && newfd < _hurd_rlimits[RLIMIT_OFILE].rlim_cur)		      \
+	  rlim_t limit;							      \
+	  __mutex_lock (&_hurd_rlimit_lock);				      \
+	  limit = _hurd_rlimits[RLIMIT_OFILE].rlim_cur;			      \
+	  __mutex_unlock (&_hurd_rlimit_lock);				      \
+	  if ((unsigned int)newfd >= dtablesize && newfd < limit)	      \
 	    {								      \
 	      /* We need to expand the dtable for the child.  */	      \
 	      NEW_TABLE (dtable, newfd);				      \
@@ -529,7 +532,7 @@ retry:
 	      NEW_TABLE (dtable_cells, newfd);				      \
 	      dtablesize = newfd + 1;					      \
 	    }								      \
-	  ((unsigned int)newfd < dtablesize ? 0 : EMFILE);		      \
+	  ((unsigned int)newfd < dtablesize && newfd < limit ? 0 : EMFILE);   \
 	})
 #define NEW_TABLE(x, newfd) \
   do { __typeof (x) new_##x = __alloca ((newfd + 1) * sizeof (x[0]));	      \

@@ -20,9 +20,11 @@ subdir := hurd
 include ../Makeconfig
 
 tests := test-sig-xstate \
-	test-sig-rpc-interrupted
+	test-sig-rpc-interrupted \
+	tst-select-slow-server
 $(objpfx)test-sig-xstate: $(shared-thread-library)
 $(objpfx)test-sig-rpc-interrupted: $(shared-thread-library) $(objdir)/hurd/libhurduser.so
+$(objpfx)tst-select-slow-server: $(shared-thread-library) $(objdir)/hurd/libhurduser.so
 
 headers = \
   $(interface-headers) \

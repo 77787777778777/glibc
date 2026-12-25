@@ -40,6 +40,124 @@
 #define SELECT_RETURNED ((SELECT_ALL << 1) & ~SELECT_ALL)
 #define SELECT_ERROR (SELECT_RETURNED << 1)
 
+/* When a call's time limit has passed, every server has to answer.  When
+   nothing has come for this long, those which still owe an answer count as
+   not responding: the call returns without them, and later calls do not wait
+   for such a server until it has answered.  So a server which stopped costs
+   the time once, and a call reports that nothing is ready though something is
+   only when that one's server takes longer than this.  */
+#define SELECT_ANSWER_MS 5000
+
+/* What _hurd_select knows about a descriptor.  */
+struct select_fd
+{
+  struct hurd_userlink ulink;
+  struct hurd_fd *cell;
+  io_t io_port;
+  int type;
+  int error;
+  mach_port_t reply_port;
+  /* An earlier call has asked the server, and the answer to that has still
+     to come to REPLY_PORT.  This call asks after it.  */
+  int late;
+  /* It has been waited for in vain, and is not waited for now.  */
+  int silent;
+  /* The value of the member of CELL when IO_PORT was its port.  */
+  unsigned int port_changes;
+};
+
+/* Take a reference to the port of D->cell, and what an earlier call has left
+   there.  */
+static io_t
+get_fd_port (struct select_fd *d)
+{
+  struct hurd_fd *cell = d->cell;
+
+  HURD_CRITICAL_BEGIN;
+  __spin_lock (&cell->port.lock);
+  d->reply_port = cell->select_reply;
+  d->silent = cell->select_silent;
+  d->port_changes = cell->port_changes;
+  cell->select_reply = MACH_PORT_NULL;
+  d->io_port = _hurd_port_locked_get (&cell->port, &d->ulink);
+  HURD_CRITICAL_END;
+  return d->io_port;
+}
+
+/* D's server has still to answer to D->reply_port, and the call ends: leave
+   the port to the next call, unless D->cell has got another port since, or
+   another call has left its own.  The table is locked, so that fork copies
+   the port together with its name.  */
+static void
+leave_reply_port (struct select_fd *d)
+{
+  struct hurd_fd *cell = d->cell;
+  mach_port_t reply = d->reply_port;
+
+  __spin_lock (&cell->port.lock);
+  if (cell->port_changes == d->port_changes
+      && cell->select_reply == MACH_PORT_NULL)
+    {
+      cell->select_reply = reply;
+      cell->select_silent = d->silent;
+      reply = MACH_PORT_NULL;
+    }
+  __spin_unlock (&cell->port.lock);
+  if (reply != MACH_PORT_NULL)
+    __mach_port_destroy (__mach_task_self (), reply);
+}
+
+/* Whether the answer to an earlier call has come to REPLY.  It is thrown
+   away, being about the past, and REPLY can be used again.  */
+static int
+late_answer_came (mach_port_t reply)
+{
+  struct
+    {
+      mach_msg_header_t head;
+      char body[128];
+    } msg;
+
+  if (__mach_msg (&msg.head, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof msg,
+		  reply, 0, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
+    return 0;
+  __mach_msg_destroy (&msg.head);
+  return 1;
+}
+
+/* Ask D's server what of D->type is ready, until LIMIT unless that is NULL.
+   The answer goes to D->reply_port.  */
+static error_t
+ask (struct select_fd *d, const struct timespec *limit)
+{
+  return (limit == NULL
+	  ? __io_select_request (d->io_port, d->reply_port, d->type)
+	  : __io_select_timeout_request (d->io_port, d->reply_port, *limit,
+					 d->type));
+}
+
+/* The answer to an earlier call has come for D: ask what this call wants to
+   know.  Another thread can have changed the descriptor since: then ask the
+   server which it has now.  The error is EBADF when it was closed.  */
+static error_t
+ask_after_late (struct select_fd *d, const struct timespec *limit)
+{
+  error_t err;
+
+  d->late = d->silent = 0;
+  HURD_CRITICAL_BEGIN;
+  __spin_lock (&d->cell->port.lock);
+  d->port_changes = d->cell->port_changes;
+  d->io_port = _hurd_port_locked_get (&d->cell->port, &d->ulink);
+  HURD_CRITICAL_END;
+  if (d->io_port == MACH_PORT_NULL)
+    return EBADF;
+
+  err = ask (d, limit);
+  _hurd_port_free (&d->cell->port, &d->ulink, d->io_port);
+  return err;
+}
+
 /* Check the first NFDS descriptors either in POLLFDS (if nonnnull) or in
    each of READFDS, WRITEFDS, EXCEPTFDS that is nonnull.  If TIMEOUT is not
    NULL, time out after waiting the interval specified therein.  Returns
@@ -52,6 +170,12 @@ _hurd_select (int nfds,
 {
   int i;
   mach_port_t portset, sigport;
+  /* How many servers have still to answer and are waited for.  */
+  int waiting = 0;
+  /* How many have still to answer an earlier call.  */
+  int late = 0;
+  /* Whether the time limit has passed.  */
+  int expired = 0;
   int got, ready;
   static const struct timespec no_wait;
   error_t err;
@@ -60,15 +184,7 @@ _hurd_select (int nfds,
   mach_msg_id_t reply_msgid;
   mach_msg_timeout_t to;
   struct timespec ts;
-  struct
-    {
-      struct hurd_userlink ulink;
-      struct hurd_fd *cell;
-      mach_port_t io_port;
-      int type;
-      mach_port_t reply_port;
-      int error;
-    } d[nfds];
+  struct select_fd d[nfds];
   sigset_t oset;
   struct hurd_sigstate *ss = NULL;
 
@@ -171,18 +287,22 @@ _hurd_select (int nfds,
 	  if (fd < _hurd_dtablesize)
 	    {
 	      d[i].cell = _hurd_dtable[fd];
-	      if (d[i].cell != NULL)
+	      if (d[i].cell != NULL && d[i].type == 0)
 		{
+		  /* No request will go to it.  */
 		  d[i].io_port = _hurd_port_get (&d[i].cell->port,
 						 &d[i].ulink);
 		  if (d[i].io_port != MACH_PORT_NULL)
 		    {
-		      if (d[i].type == 0)
-			/* No request will go to it.  */
-			_hurd_port_free (&d[i].cell->port, &d[i].ulink,
-					 d[i].io_port);
+		      _hurd_port_free (&d[i].cell->port, &d[i].ulink,
+				       d[i].io_port);
 		      continue;
 		    }
+		}
+	      else if (d[i].cell != NULL)
+		{
+		  if (get_fd_port (&d[i]) != MACH_PORT_NULL)
+		    continue;
 		}
 	    }
 
@@ -208,9 +328,13 @@ _hurd_select (int nfds,
 	      HURD_CRITICAL_BEGIN;
 	      __mutex_lock (&_hurd_dtable_lock);
 	      while (i-- > 0)
-		if (d[i].type & ~SELECT_ERROR != 0)
-		  _hurd_port_free (&d[i].cell->port, &d[i].ulink,
-				   d[i].io_port);
+		if ((d[i].type & ~SELECT_ERROR) != 0)
+		  {
+		    _hurd_port_free (&d[i].cell->port, &d[i].ulink,
+				     d[i].io_port);
+		    if (d[i].reply_port != MACH_PORT_NULL)
+		      leave_reply_port (&d[i]);
+		  }
 	      __mutex_unlock (&_hurd_dtable_lock);
 	      HURD_CRITICAL_END;
 	      if (sigmask)
@@ -272,8 +396,7 @@ _hurd_select (int nfds,
 		{
 		  d[i].cell = _hurd_dtable[i];
 		  if (d[i].cell != NULL)
-		    d[i].io_port = _hurd_port_get (&d[i].cell->port,
-						   &d[i].ulink);
+		    get_fd_port (&d[i]);
 		}
 	      if (i >= _hurd_dtablesize || d[i].cell == NULL ||
 		  d[i].io_port == MACH_PORT_NULL)
@@ -281,8 +404,12 @@ _hurd_select (int nfds,
 		  /* If one descriptor is bogus, we fail completely.  */
 		  while (i-- > 0)
 		    if (d[i].type != 0)
-		      _hurd_port_free (&d[i].cell->port, &d[i].ulink,
-				       d[i].io_port);
+		      {
+			_hurd_port_free (&d[i].cell->port, &d[i].ulink,
+					 d[i].io_port);
+			if (d[i].reply_port != MACH_PORT_NULL)
+			  leave_reply_port (&d[i]);
+		      }
 		  break;
 		}
 	      lastfd = i;
@@ -334,15 +461,23 @@ _hurd_select (int nfds,
 	  d[i].reply_port = MACH_PORT_NULL;
 	else
 	  {
-	    int type = d[i].type;
-	    d[i].reply_port = __mach_reply_port ();
-	    if (timeout == NULL)
-	      err = __io_select_request (d[i].io_port, d[i].reply_port, type);
+	    d[i].late = (d[i].reply_port != MACH_PORT_NULL
+			 && ! late_answer_came (d[i].reply_port));
+	    if (d[i].late)
+	      /* Another request would only join the first one in the server's
+		 queue, and with a full queue the sending would not return.  */
+	      err = 0;
 	    else
-	      err = __io_select_timeout_request (d[i].io_port, d[i].reply_port,
-						 ts, type);
+	      {
+		d[i].silent = 0;
+		if (d[i].reply_port == MACH_PORT_NULL)
+		  d[i].reply_port = __mach_reply_port ();
+		err = ask (&d[i], timeout != NULL ? &ts : NULL);
+	      }
 	    if (!err)
 	      {
+		late += d[i].late;
+		waiting += !d[i].silent;
 		if (firstfd == lastfd && sigport == MACH_PORT_NULL)
 		  /* When there's a single descriptor, we don't need a
 		     portset, so just pretend we have one, but really
@@ -431,35 +566,56 @@ _hurd_select (int nfds,
 	    } success;
 #endif
 	} msg;
-      mach_msg_option_t options;
+      mach_msg_option_t options = 0;
       error_t msgerr;
       struct timespec from;
 
-      /* We rely on servers to implement the timeout, but when there are none,
-	 do it on the client side.  */
-      if (timeout != NULL && firstfd == -1)
+      to = MACH_MSG_TIMEOUT_NONE;
+      if (timeout != NULL)
 	{
-	  /* As a relative time, counted on the clock which is not set.  */
+	  /* The servers keep the time, and each says when it has passed that
+	     nothing is ready.  One which does not respond says nothing, and
+	     without descriptors there is none: keep the time here as well, as
+	     a relative one on the clock which is not set, and give the
+	     servers SELECT_ANSWER_MS more.  */
 	  int mlsec = reltime_ms (timeout);
 
+	  expired = mlsec < 0;
 	  options = MACH_RCV_TIMEOUT;
-	  to = mlsec < 0 ? 0 : mlsec;
-	  __clock_gettime (CLOCK_MONOTONIC, &from);
-	}
-      else
-	{
-	  options = 0;
-	  to = MACH_MSG_TIMEOUT_NONE;
+	  to = (expired ? 0 : mlsec) + (waiting ? SELECT_ANSWER_MS : 0);
+	  if (!expired)
+	    __clock_gettime (CLOCK_MONOTONIC, &from);
 	}
 
-    again:;
-      int cancel_oldtype = LIBC_CANCEL_ASYNC();
-      while ((msgerr = __mach_msg (&msg.head,
-				   MACH_RCV_MSG | MACH_RCV_INTERRUPT | options,
-				   0, sizeof msg, portset, to,
-				   MACH_PORT_NULL)) == MACH_MSG_SUCCESS)
+      for (;;)
 	{
+	  int cancel_oldtype = LIBC_CANCEL_ASYNC ();
+	  msgerr = __mach_msg (&msg.head,
+			       MACH_RCV_MSG | MACH_RCV_INTERRUPT | options,
+			       0, sizeof msg, portset, to, MACH_PORT_NULL);
 	  LIBC_CANCEL_RESET (cancel_oldtype);
+
+	  if (msgerr == MACH_RCV_TIMED_OUT && !err && !ready
+	      && timeout != NULL && !expired)
+	    {
+	      /* The kernel ends a wait up to a tick early, and a long one is
+		 cut: wait again until there is no time left.  The signal mask
+		 and the signal port stay as they are meanwhile.  */
+	      int mlsec = reltime_left (&from, timeout, CLOCK_MONOTONIC);
+
+	      if (mlsec >= 0)
+		{
+		  to = mlsec + (waiting ? SELECT_ANSWER_MS : 0);
+		  continue;
+		}
+	      expired = 1;
+	    }
+	  if (msgerr == MACH_RCV_TIMED_OUT && !err && !ready && waiting)
+	    /* The servers had their time.  */
+	    for (i = firstfd; i <= lastfd; ++i)
+	      d[i].silent = 1;
+	  if (msgerr != MACH_MSG_SUCCESS)
+	    break;
 
 	  /* We got a message.  Decode it.  */
 #ifdef MACH_MSG_TYPE_BIT
@@ -483,6 +639,29 @@ _hurd_select (int nfds,
 	      goto poll;
 	    }
 
+	  if (late)
+	    for (i = firstfd; i <= lastfd; ++i)
+	      if (d[i].reply_port != MACH_PORT_NULL && d[i].late
+		  && d[i].reply_port == msg.head.msgh_local_port)
+		{
+		  /* The answer to an earlier call.  It is about the past, but
+		     the server responds.  */
+		  __mach_msg_destroy (&msg.head);
+		  --late;
+		  waiting -= !d[i].silent;
+		  d[i].error = ask_after_late (&d[i],
+					       timeout != NULL ? &ts : NULL);
+		  if (d[i].error)
+		    {
+		      d[i].type = SELECT_ERROR | SELECT_RETURNED;
+		      ++got;
+		      ++ready;
+		    }
+		  else
+		    ++waiting;
+		  goto next;
+		}
+
 	  if (msg.head.msgh_id == reply_msgid
 	      && msg.head.msgh_size >= sizeof msg.error
 	      && !(msg.head.msgh_bits & MACH_MSGH_BITS_COMPLEX)
@@ -497,7 +676,12 @@ _hurd_select (int nfds,
 		  && msg.head.msgh_size == sizeof msg.error)
 		{
 		  /* EINTR response; poll for further responses
-		     and then return quickly.  */
+		     and then return quickly.  This server owes nothing.  */
+		  if (firstfd != -1)
+		    for (i = firstfd; i <= lastfd; ++i)
+		      if (d[i].type != 0
+			  && d[i].reply_port == msg.head.msgh_local_port)
+			d[i].type |= SELECT_RETURNED;
 		  err = EINTR;
 		  goto poll;
 		}
@@ -535,10 +719,13 @@ _hurd_select (int nfds,
 			    d[i].type &= msg.success.result;
 			    if (d[i].type)
 			      ++ready;
+			    else if (timeout != NULL)
+			      expired = 1;
 			  }
 
 			d[i].type |= SELECT_RETURNED;
 			++got;
+			--waiting;
 		      }
 		assert (got > had);
 	      }
@@ -548,28 +735,33 @@ _hurd_select (int nfds,
 	    __mach_port_deallocate (__mach_task_self (),
 				    msg.head.msgh_remote_port);
 
-	  if (got)
+	next:
+	  if (ready || err)
 	  poll:
 	    {
 	      /* Poll for another message.  */
 	      to = 0;
 	      options |= MACH_RCV_TIMEOUT;
 	    }
-	}
-      LIBC_CANCEL_RESET (cancel_oldtype);
-
-      if (msgerr == MACH_RCV_TIMED_OUT && !err
-	  && timeout != NULL && firstfd == -1)
-	{
-	  /* Our wait is cut, and the kernel may end it up to a tick early:
-	     wait again until there is no time left.  The signal mask and the
-	     signal port stay as they are meanwhile.  */
-	  int mlsec = reltime_left (&from, timeout, CLOCK_MONOTONIC);
-
-	  if (mlsec >= 0)
+	  else if (got && !waiting)
 	    {
-	      to = mlsec;
-	      goto again;
+	      /* All have said that nothing is ready.  What can still come is a
+		 signal.  */
+	      if (sigport == MACH_PORT_NULL)
+		break;
+	      goto poll;
+	    }
+	  else if (timeout != NULL)
+	    {
+	      int mlsec = (expired
+			   ? -1 : reltime_left (&from, timeout, CLOCK_MONOTONIC));
+
+	      if (mlsec < 0)
+		{
+		  expired = 1;
+		  mlsec = 0;
+		}
+	      to = mlsec + (waiting ? SELECT_ANSWER_MS : 0);
 	    }
 	}
 
@@ -585,7 +777,21 @@ _hurd_select (int nfds,
 
   if (firstfd != -1)
     for (i = firstfd; i <= lastfd; ++i)
-      if (d[i].reply_port != MACH_PORT_NULL)
+      if (d[i].reply_port == MACH_PORT_NULL)
+	continue;
+      else if (d[i].late
+	       || (expired && !(d[i].type & (SELECT_RETURNED | SELECT_ERROR))))
+	{
+	  /* The server owes an answer.  */
+	  HURD_CRITICAL_BEGIN;
+	  __mutex_lock (&_hurd_dtable_lock);
+	  leave_reply_port (&d[i]);
+	  __mutex_unlock (&_hurd_dtable_lock);
+	  HURD_CRITICAL_END;
+	}
+      else
+	/* The answer has come, or the call ends before the time limit: then
+	   the server learns from this that nobody waits any more.  */
 	__mach_port_destroy (__mach_task_self (), d[i].reply_port);
 
   if (sigport != MACH_PORT_NULL)

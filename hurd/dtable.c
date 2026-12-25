@@ -66,6 +66,10 @@ init_dtable (void)
 	  if (new == NULL)
 	    __libc_fatal ("hurd: Can't allocate initial file descriptors\n");
 
+	  new->select_reply = MACH_PORT_NULL;
+	  new->select_silent = 0;
+	  new->port_changes = 0;
+
 	  /* See if this file descriptor is the same as a previous one we have
 	     already installed.  In this case, we can just copy over the same
 	     ctty port without making any more RPCs.  We only check the the
@@ -190,6 +194,9 @@ fork_child_dtable (void)
 
       /* No other thread is using the send rights in the child task.  */
       d->port.users = d->ctty.users = NULL;
+
+      /* What the server has still to answer goes to the parent.  */
+      _hurd_fd_forget_select (d);
 
       if (d->ctty.port != MACH_PORT_NULL)
 	{
@@ -329,6 +336,7 @@ retry:
 				      &newctty))))
 	    _hurd_port_set (&d->ctty, newctty);
 
+	  _hurd_fd_forget_select (d);
 	  _hurd_port_locked_set (&d->port, new);
 	}
       else

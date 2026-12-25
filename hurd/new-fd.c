@@ -35,6 +35,10 @@ _hurd_new_fd (io_t port, io_t ctty)
 
       /* And the fcntl flags.  */
       d->flags = 0;
+
+      d->select_reply = MACH_PORT_NULL;
+      d->select_silent = 0;
+      d->port_changes = 0;
     }
 
   return d;

@@ -28,8 +28,9 @@
 #include <support/xunistd.h>
 
 /* A list of descriptors has one letter for each: 'i' the read end of an empty
-   pipe, 'r' of a pipe with a byte in it, 'c' a closed descriptor.  A closed
-   one is an event, so every call here returns at once.  */
+   pipe, 'r' of a pipe with a byte in it, 'c' a closed descriptor, 'C' one
+   with no events asked.  A closed one is an event, so every call here returns
+   at once.  */
 static const struct row
 {
   const char *list;
@@ -38,6 +39,8 @@ static const struct row
   {
     { "cii", 1 }, { "ici", 1 }, { "iic", 1 }, { "cic", 2 }, { "cci", 2 },
     { "cr", 2 }, { "rc", 2 }, { "c", 1 }, { "cc", 2 },
+    /* POLLNVAL whatever the events.  */
+    { "C", 1 }, { "iC", 1 }, { "Ci", 1 }, { "cC", 2 },
   };
 
 enum how { POLL_NO_LIMIT, POLL_LIMIT, PPOLL_NO_LIMIT, PPOLL_LIMIT, HOWS };
@@ -56,9 +59,13 @@ run_row (const struct row *row, enum how how)
   struct pollfd fds[MOST];
   int pipes[MOST][2];
   int count = strlen (row->list);
+  int closed[MOST];
 
   for (int i = 0; i < count; i++)
-    if (row->list[i] != 'c')
+    closed[i] = row->list[i] == 'c' || row->list[i] == 'C';
+
+  for (int i = 0; i < count; i++)
+    if (!closed[i])
       {
 	xpipe (pipes[i]);
 	if (row->list[i] == 'r')
@@ -67,13 +74,13 @@ run_row (const struct row *row, enum how how)
       }
   /* The closed ones last, so that no pipe takes their numbers.  */
   for (int i = 0; i < count; i++)
-    if (row->list[i] == 'c')
+    if (closed[i])
       fds[i].fd = xdup (STDOUT_FILENO);
   for (int i = 0; i < count; i++)
     {
-      if (row->list[i] == 'c')
+      if (closed[i])
 	xclose (fds[i].fd);
-      fds[i].events = POLLIN;
+      fds[i].events = row->list[i] == 'C' ? 0 : POLLIN;
       fds[i].revents = -1;
     }
 
@@ -102,7 +109,7 @@ run_row (const struct row *row, enum how how)
   TEST_COMPARE (ready, row->ready);
   for (int i = 0; i < count; i++)
     TEST_COMPARE (fds[i].revents,
-		  row->list[i] == 'c' ? POLLNVAL
+		  closed[i] ? POLLNVAL
 		  : row->list[i] == 'r' ? POLLIN : 0);
 }
 

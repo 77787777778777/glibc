@@ -149,33 +149,47 @@ _hurd_select (int nfds,
 	    d[i].type = type;
 	  }
 	else
-	  d[i].type = 0;
+	  {
+	    /* To be passed over.  */
+	    d[i].io_port = -1;
+	    d[i].type = 0;
+	  }
 
       HURD_CRITICAL_BEGIN;
       __mutex_lock (&_hurd_dtable_lock);
 
+      /* A descriptor is looked up also when nothing is asked about it: a
+	 bad one is reported whatever the events.  */
       for (i = 0; i < nfds; ++i)
-	if (d[i].type != 0)
-	  {
-	    const int fd = (int) d[i].io_port;
+	{
+	  const int fd = (int) d[i].io_port;
 
-	    if (fd < _hurd_dtablesize)
-	      {
-		d[i].cell = _hurd_dtable[fd];
-		if (d[i].cell != NULL)
-		  {
-		    d[i].io_port = _hurd_port_get (&d[i].cell->port,
-						   &d[i].ulink);
-		    if (d[i].io_port != MACH_PORT_NULL)
+	  if (fd < 0)
+	    continue;
+
+	  if (fd < _hurd_dtablesize)
+	    {
+	      d[i].cell = _hurd_dtable[fd];
+	      if (d[i].cell != NULL)
+		{
+		  d[i].io_port = _hurd_port_get (&d[i].cell->port,
+						 &d[i].ulink);
+		  if (d[i].io_port != MACH_PORT_NULL)
+		    {
+		      if (d[i].type == 0)
+			/* No request will go to it.  */
+			_hurd_port_free (&d[i].cell->port, &d[i].ulink,
+					 d[i].io_port);
 		      continue;
-		  }
-	      }
+		    }
+		}
+	    }
 
-	    /* Bogus descriptor, make it EBADF already.  */
-	    d[i].error = EBADF;
-	    d[i].type = SELECT_ERROR;
-	    error = 1;
-	  }
+	  /* Bogus descriptor, make it EBADF already.  */
+	  d[i].error = EBADF;
+	  d[i].type = SELECT_ERROR;
+	  error = 1;
+	}
 
       __mutex_unlock (&_hurd_dtable_lock);
       HURD_CRITICAL_END;

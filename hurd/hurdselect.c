@@ -562,38 +562,45 @@ _hurd_select (int nfds,
     }
 
   if (pollfds)
-    /* Fill in the `revents' members of the user's array.  */
-    for (i = 0; i < nfds; ++i)
-      {
-	int type = d[i].type;
-	int revents = 0;
+    {
+      /* Fill in the `revents' members of the user's array, and count those
+	 which have any: a bad descriptor is one of them, and it was not
+	 counted among the replies.  */
+      ready = 0;
+      for (i = 0; i < nfds; ++i)
+	{
+	  int type = d[i].type;
+	  int revents = 0;
 
-	if (type & SELECT_ERROR)
-	  switch (d[i].error)
-	    {
-	      case EPIPE:
-		revents = POLLHUP;
-		break;
-	      case EBADF:
-		revents = POLLNVAL;
-		break;
-	      default:
-		revents = POLLERR;
-		break;
-	    }
-	else
-	  if (type & SELECT_RETURNED)
-	    {
-	      if (type & SELECT_READ)
-		revents |= POLLIN;
-	      if (type & SELECT_WRITE)
-		revents |= POLLOUT;
-	      if (type & SELECT_URG)
-		revents |= POLLPRI;
-	    }
+	  if (type & SELECT_ERROR)
+	    switch (d[i].error)
+	      {
+		case EPIPE:
+		  revents = POLLHUP;
+		  break;
+		case EBADF:
+		  revents = POLLNVAL;
+		  break;
+		default:
+		  revents = POLLERR;
+		  break;
+	      }
+	  else
+	    if (type & SELECT_RETURNED)
+	      {
+		if (type & SELECT_READ)
+		  revents |= POLLIN;
+		if (type & SELECT_WRITE)
+		  revents |= POLLOUT;
+		if (type & SELECT_URG)
+		  revents |= POLLPRI;
+	      }
 
-	pollfds[i].revents = revents;
-      }
+	  pollfds[i].revents = revents;
+	  if (revents)
+	    ++ready;
+	}
+    }
   else
     {
       /* Below we recalculate READY to include an increment for each operation

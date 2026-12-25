@@ -220,6 +220,7 @@ tests := \
   tst-open-tmpfile \
   tst-openat \
   tst-poll-closed-fd \
+  tst-poll-no-fd \
   tst-posix_fallocate \
   tst-posix_fallocate64 \
   tst-read-zero \

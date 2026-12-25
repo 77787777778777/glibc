@@ -275,6 +275,7 @@ tests += \
   tst-stdio2 \
   tst-thrd-detach \
   tst-thrd-sleep \
+  tst-timedwait-early \
   tst-tsd1 \
   tst-tsd2 \
   tst-tsd5 \

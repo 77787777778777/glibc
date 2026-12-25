@@ -22,5 +22,6 @@
 void
 thrd_yield (void)
 {
-  (void) __swtch ();
+  /* swtch_pri, not swtch, for the reason given in __sched_yield.  */
+  (void) __swtch_pri (0);
 }

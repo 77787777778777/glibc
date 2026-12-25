@@ -112,12 +112,6 @@ do_test (void)
   for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++)
     for (enum how how = 0; how < HOWS; how++)
       {
-	/* ppoll with a mask and nothing open in the list is a case of its
-	   own.  */
-	if (how >= PPOLL_NO_LIMIT && strspn (rows[i].list, "c")
-	    == strlen (rows[i].list))
-	  continue;
-
 	/* A child for each, so that one which does not return stops alone.  */
 	pid_t child = xfork ();
 	if (child == 0)

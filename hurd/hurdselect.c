@@ -52,6 +52,7 @@ _hurd_select (int nfds,
   int i;
   mach_port_t portset, sigport;
   int got, ready;
+  static const struct timespec no_wait;
   error_t err;
   fd_set rfds, wfds, xfds;
   int firstfd, lastfd;
@@ -76,9 +77,7 @@ _hurd_select (int nfds,
 #define IO_SELECT_REPLY_MSGID (21012 + 100) /* XXX */
 #define IO_SELECT_TIMEOUT_REPLY_MSGID (21031 + 100) /* XXX */
 
-  if (timeout == NULL)
-    reply_msgid = IO_SELECT_REPLY_MSGID;
-  else
+  if (timeout != NULL)
     {
       struct timespec now;
 
@@ -100,8 +99,6 @@ _hurd_select (int nfds,
 
       if (ts.tv_sec < 0)
 	ts.tv_sec = LONG_MAX; /* XXX */
-
-      reply_msgid = IO_SELECT_TIMEOUT_REPLY_MSGID;
     }
 
   if (sigmask)
@@ -185,7 +182,9 @@ _hurd_select (int nfds,
 
       if (error)
 	{
-	  /* Set timeout to 0.  */
+	  /* A bad descriptor is an event: ask the others with a time limit
+	     which has passed, whether or not the caller gave one.  */
+	  timeout = &no_wait;
 	  err = __clock_gettime (CLOCK_REALTIME, &ts);
 	  if (err)
 	    {
@@ -204,7 +203,6 @@ _hurd_select (int nfds,
 	      errno = err;
 	      return -1;
 	    }
-	  reply_msgid = IO_SELECT_TIMEOUT_REPLY_MSGID;
 	}
 
       lastfd = i - 1;
@@ -285,6 +283,11 @@ _hurd_select (int nfds,
 
   err = 0;
   got = 0;
+
+  /* The requests sent below and the replies awaited after them both go by
+     whether there is a time limit.  */
+  reply_msgid = (timeout == NULL
+		 ? IO_SELECT_REPLY_MSGID : IO_SELECT_TIMEOUT_REPLY_MSGID);
 
   /* Send them all io_select request messages.  */
 

@@ -52,7 +52,10 @@ _hurd_port2fd (struct hurd_fd *d, io_t dport, int flags)
 
   /* Install PORT in the descriptor cell, leaving it locked.  */
   {
-    mach_port_t old = _hurd_port_locked_clear (&d->port);
+    mach_port_t old;
+
+    _hurd_fd_forget_select (d);
+    old = _hurd_port_locked_clear (&d->port);
     d->port.port = dport;
     d->flags = (flags & O_CLOEXEC) ? FD_CLOEXEC : 0;
     if (old != MACH_PORT_NULL)

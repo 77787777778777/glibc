@@ -23,5 +23,5 @@
 static inline void __new_sem_open_init (struct new_sem *sem, unsigned value)
 {
   /* This always is a shared semaphore.  */
-  *sem = (struct new_sem) __SEMAPHORE_INITIALIZER (1, value);
+  *sem = (struct new_sem) __SEMAPHORE_INITIALIZER (value, 1);
 }

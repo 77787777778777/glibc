@@ -59,7 +59,8 @@
    their own.  Also important: the longjmp cleanup relies on all userlink
    structures residing on the stack of the using thread.  */
 
-struct hurd_port;
+/* Programs allocate this structure on their stacks and libc fills it in, so
+   its size and layout are part of the ABI: it cannot grow.  */
 
 struct hurd_userlink
   {
@@ -67,14 +68,6 @@ struct hurd_userlink
       {
 	struct hurd_userlink *next, **prevp;
       } resource, thread;
-
-    /* Port cell whose ->users chain contains this link's resource
-       end, or NULL for links not tied to a port cell (e.g. signal
-       frame links).  Lets a non-owner unlinker (dying-thread
-       cleanup, longjmp unwind) take the cell lock around the
-       splice, matching _hurd_port_free.  Internal to the libc
-       build: set at link time, never part of any ABI.  */
-    struct hurd_port *port;
 
     /* This function is called when a non-local exit
        unwinds the frame containing this link.  */
@@ -85,6 +78,27 @@ struct hurd_userlink
 
 #ifndef _HURD_USERLINK_H_EXTERN_INLINE
 #define _HURD_USERLINK_H_EXTERN_INLINE __extern_inline
+#endif
+
+#if defined __USE_EXTERN_INLINES && defined _LIBC
+# if IS_IN (libc)
+/* Whether PREVP, the resource.prevp of a link, points to something: to the
+   chain's cell or to the link before.  The head of a chain detached from its
+   cell has NULL there, or a value with the low bit set, which no pointer has
+   (see _hurd_port_locked_clear).  */
+#  define _HURD_USERLINK_HAS_PREDECESSOR(prevp)			      \
+  ((prevp) != NULL && ((__UINTPTR_TYPE__) (prevp) & 1) == 0)
+
+/* Unlink LINK on behalf of somebody who unwinds past its frame: a longjmp of
+   its own thread, or the destruction of the sigstate of a thread which is
+   gone.  The other users of the same port unlink themselves under the port
+   cell's lock, so this takes it.  Return nonzero if *CLEANUP is then to be
+   called with *DATA.  The caller is in a critical section or holds a spin
+   lock.  */
+extern int _hurd_userlink_unwind (struct hurd_userlink *link,
+				  void (**cleanup) (void *, jmp_buf, int),
+				  void **data) attribute_hidden;
+# endif
 #endif
 
 
@@ -102,7 +116,6 @@ _hurd_userlink_link (struct hurd_userlink **chainp,
 {
   struct hurd_userlink **thread_chainp;
 
-  link->port = NULL;
   link->resource.next = *chainp;
   if (link->resource.next)
     link->resource.next->resource.prevp = &link->resource.next;
@@ -135,12 +148,13 @@ _HURD_USERLINK_H_EXTERN_INLINE int
 _hurd_userlink_unlink (struct hurd_userlink *link)
 {
   /* We should deallocate the resource used if this chain has been detached
-     from the cell (and thus has a nil `prevp'), and there is no next link
+     from the cell (and thus has no predecessor), and there is no next link
      representing another user reference to the same resource. */
-  int dealloc = ! link->resource.next && ! link->resource.prevp;
+  int dealloc = (! link->resource.next
+		 && ! _HURD_USERLINK_HAS_PREDECESSOR (link->resource.prevp));
 
   /* Remove our link from the chain of current users.  */
-  if (link->resource.prevp)
+  if (_HURD_USERLINK_HAS_PREDECESSOR (link->resource.prevp))
     *link->resource.prevp = link->resource.next;
   if (link->resource.next)
     link->resource.next->resource.prevp = link->resource.prevp;
@@ -175,7 +189,8 @@ _hurd_userlink_move (struct hurd_userlink *new_link,
 
   if (new_link->resource.next != NULL)
     new_link->resource.next->resource.prevp = &new_link->resource.next;
-  *new_link->resource.prevp = new_link;
+  if (_HURD_USERLINK_HAS_PREDECESSOR (new_link->resource.prevp))
+    *new_link->resource.prevp = new_link;
 
   if (!__LIBC_NO_TLS ())
     {

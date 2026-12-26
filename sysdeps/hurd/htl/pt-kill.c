@@ -19,6 +19,9 @@
 #include <pthread.h>
 #include <assert.h>
 #include <signal.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <hurd.h>
 #include <hurd/signal.h>
 
 #include <pt-internal.h>
@@ -31,6 +34,21 @@ __pthread_kill (pthread_t thread, int sig)
   struct __pthread *pthread;
   struct hurd_signal_detail detail;
   struct hurd_sigstate *ss;
+
+  if (sig != 0)
+    {
+      /* The signal thread cannot deliver a signal to itself: the RPC to
+         _hurd_msgport waits for a receiver which is itself, and taking
+         _hurd_siglock or ss->lock here would deadlock when the signal
+         thread already holds them (e.g. in post_signal's preemptors).
+         A signal raised in the signal thread (abort, assertion failure)
+         therefore ends the process directly.  */
+      thread_t self = __mach_thread_self ();
+      int on_sigthread = (self == _hurd_msgport_thread);
+      __mach_port_deallocate (__mach_task_self (), self);
+      if (on_sigthread)
+	_hurd_exit (__W_EXITCODE (0, sig));
+    }
 
   /* Lookup the thread structure for THREAD.  */
   pthread = __pthread_getid (thread);

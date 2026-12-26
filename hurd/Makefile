@@ -21,13 +21,16 @@ include ../Makeconfig
 
 tests := test-sig-xstate \
 	test-sig-rpc-interrupted \
+	tst-select-slow-server \
 	tst-userlink \
 	tst-userlink-size
+
 $(objpfx)tst-userlink: $(shared-thread-library) $(objdir)/mach/libmachuser.so
 $(objpfx)test-sig-xstate: $(shared-thread-library)
 $(objpfx)test-sig-rpc-interrupted: $(shared-thread-library) $(objdir)/hurd/libhurduser.so
 tests += tst-thread-names
 $(objpfx)tst-thread-names: $(shared-thread-library) $(objdir)/mach/libmachuser.so
+$(objpfx)tst-select-slow-server: $(shared-thread-library) $(objdir)/hurd/libhurduser.so
 
 headers = \
   $(interface-headers) \

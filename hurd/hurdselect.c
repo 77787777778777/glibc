@@ -40,6 +40,14 @@
 #define SELECT_RETURNED ((SELECT_ALL << 1) & ~SELECT_ALL)
 #define SELECT_ERROR (SELECT_RETURNED << 1)
 
+/* How long the servers are given to answer, however short the time limit of
+   the call: when one says that nothing is ready, those still to answer are
+   waited for until the limit, and with a limit shorter than this for the
+   difference longer.  A server which never answers must not hold the call; a
+   longer value only costs time when a limit is short and a server does not
+   answer.  */
+#define SELECT_ANSWER_MS 100
+
 /* Check the first NFDS descriptors either in POLLFDS (if nonnnull) or in
    each of READFDS, WRITEFDS, EXCEPTFDS that is nonnull.  If TIMEOUT is not
    NULL, time out after waiting the interval specified therein.  Returns
@@ -52,6 +60,8 @@ _hurd_select (int nfds,
 {
   int i;
   mach_port_t portset, sigport;
+  /* How many of the descriptors have been asked.  */
+  int asked = 0;
   int got, ready;
   static const struct timespec no_wait;
   error_t err;
@@ -343,6 +353,7 @@ _hurd_select (int nfds,
 						 ts, type);
 	    if (!err)
 	      {
+		++asked;
 		if (firstfd == lastfd && sigport == MACH_PORT_NULL)
 		  /* When there's a single descriptor, we don't need a
 		     portset, so just pretend we have one, but really
@@ -434,6 +445,10 @@ _hurd_select (int nfds,
       mach_msg_option_t options;
       error_t msgerr;
       struct timespec from;
+      /* Until when those still to answer are waited for, in milliseconds of
+	 CLOCK_MONOTONIC; zero until nothing has been found ready.  */
+      long long int silent_until = 0;
+      int cancel_oldtype;
 
       /* We rely on servers to implement the timeout, but when there are none,
 	 do it on the client side.  */
@@ -453,7 +468,7 @@ _hurd_select (int nfds,
 	}
 
     again:;
-      int cancel_oldtype = LIBC_CANCEL_ASYNC();
+      cancel_oldtype = LIBC_CANCEL_ASYNC();
       while ((msgerr = __mach_msg (&msg.head,
 				   MACH_RCV_MSG | MACH_RCV_INTERRUPT | options,
 				   0, sizeof msg, portset, to,
@@ -557,6 +572,44 @@ _hurd_select (int nfds,
 	    }
 	}
       LIBC_CANCEL_RESET (cancel_oldtype);
+
+      /* A reply may say that nothing is ready in the time given.  With a
+	 short limit, or none left, such a one can come before the reply of a
+	 descriptor which is ready.  All that was queued has been taken: wait
+	 for the others, but not for long, as one may never answer.  */
+      if (msgerr == MACH_RCV_TIMED_OUT && timeout != NULL
+	  && !err && !ready && got && got < asked)
+	{
+	  struct timespec now;
+	  long long int now_ms;
+
+	  __clock_gettime (CLOCK_MONOTONIC, &now);
+	  now_ms = now.tv_sec * 1000LL + now.tv_nsec / 1000000;
+	  if (silent_until == 0)
+	    {
+	      struct timespec real;
+	      long long int rest, short_of = 0;
+
+	      /* What is left of the caller's limit, mostly nothing.  */
+	      __clock_gettime (CLOCK_REALTIME, &real);
+	      rest = ts.tv_sec - real.tv_sec;
+	      if (rest > INT_MAX / 1000 - 1)
+		rest = INT_MAX / 1000 - 1;
+	      rest = rest * 1000 + (ts.tv_nsec - real.tv_nsec) / 1000000;
+
+	      /* What that limit lacks of the time for an answer: nothing,
+		 unless it is a short one.  */
+	      if (timeout->tv_sec == 0
+		  && timeout->tv_nsec < SELECT_ANSWER_MS * 1000000)
+		short_of = SELECT_ANSWER_MS - timeout->tv_nsec / 1000000;
+	      silent_until = now_ms + (rest > 0 ? rest : 0) + short_of;
+	    }
+	  if (silent_until > now_ms)
+	    {
+	      to = silent_until - now_ms;
+	      goto again;
+	    }
+	}
 
       if (msgerr == MACH_RCV_TIMED_OUT && !err
 	  && timeout != NULL && firstfd == -1)

@@ -42,13 +42,45 @@ __get_nprocs_conf (void)
 libc_hidden_def (__get_nprocs_conf)
 weak_alias (__get_nprocs_conf, get_nprocs_conf)
 
-/* Return the number of processors currently available on the system. */
+/* Return the number of processors in the processor set to which this task is
+   assigned, or 0 if the kernel does not tell.  */
+static int
+get_nprocs_assigned (void)
+{
+  struct processor_set_basic_info pbi;
+  processor_set_name_t pset;
+  host_t host;
+  kern_return_t err;
+  mach_msg_type_number_t cnt = PROCESSOR_SET_BASIC_INFO_COUNT;
+
+  err = __task_get_assignment (__mach_task_self (), &pset);
+  if (err)
+    return 0;
+
+  err = __processor_set_info (pset, PROCESSOR_SET_BASIC_INFO, &host,
+			      (processor_set_info_t) &pbi, &cnt);
+  __mach_port_deallocate (__mach_task_self (), pset);
+  if (err)
+    return 0;
+  __mach_port_deallocate (__mach_task_self (), host);
+
+  return cnt < PROCESSOR_SET_BASIC_INFO_COUNT ? 0 : pbi.processor_count;
+}
+
+/* Return the number of processors currently available on the system.  Threads
+   only run on those of their processor set, and with several processors the
+   kernel may keep some of them out of the set which programs get, so these are
+   what counts.  */
 int
 __get_nprocs (void)
 {
   struct host_basic_info hbi;
   kern_return_t err;
   mach_msg_type_number_t cnt = HOST_BASIC_INFO_COUNT;
+  int assigned = get_nprocs_assigned ();
+
+  if (assigned > 0)
+    return assigned;
 
   err = __host_info (__mach_host_self (), HOST_BASIC_INFO,
 		     (host_info_t) &hbi, &cnt);

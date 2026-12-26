@@ -19,6 +19,7 @@
 #include <hurd/signal.h>
 #include <hurd/msg.h>
 #include <setjmp.h>
+#include <sys/wait.h>
 
 /* Handle signal SIGNO in the calling thread.
    If SS is not NULL it is the sigstate for the calling thread;
@@ -34,6 +35,20 @@ _hurd_raise_signal (struct hurd_sigstate *ss,
 	__spin_unlock (&ss->lock);
       return EINVAL;
     }
+
+  {
+    /* As in __pthread_kill: the signal thread must never wait on its own
+       message port or take its sigstate locks again.  */
+    thread_t self = __mach_thread_self ();
+    int on_sigthread = (self == _hurd_msgport_thread);
+    __mach_port_deallocate (__mach_task_self (), self);
+    if (on_sigthread)
+      {
+	if (ss)
+	  __spin_unlock (&ss->lock);
+	_hurd_exit (__W_EXITCODE (0, signo));
+      }
+  }
 
   if (ss == NULL)
     {

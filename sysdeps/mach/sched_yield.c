@@ -24,7 +24,13 @@
 int
 __sched_yield (void)
 {
-  (void) __swtch ();
+  /* Not swtch: it keeps the caller's priority, so threads which yield in a
+     loop pass the processor among themselves, and a thread of a worse one,
+     such as a preempted holder of the lock they wait for, does not run until
+     the scheduler has worsened theirs.  swtch_pri gives the caller the worst
+     priority until it runs again, for a moment at most, so that every other
+     runnable thread comes first.  */
+  (void) __swtch_pri (0);
   return 0;
 }
 libc_hidden_def (__sched_yield)

@@ -52,6 +52,7 @@ _hurd_select (int nfds,
   int i;
   mach_port_t portset, sigport;
   int got, ready;
+  static const struct timespec no_wait;
   error_t err;
   fd_set rfds, wfds, xfds;
   int firstfd, lastfd;
@@ -76,9 +77,7 @@ _hurd_select (int nfds,
 #define IO_SELECT_REPLY_MSGID (21012 + 100) /* XXX */
 #define IO_SELECT_TIMEOUT_REPLY_MSGID (21031 + 100) /* XXX */
 
-  if (timeout == NULL)
-    reply_msgid = IO_SELECT_REPLY_MSGID;
-  else
+  if (timeout != NULL)
     {
       struct timespec now;
 
@@ -100,8 +99,6 @@ _hurd_select (int nfds,
 
       if (ts.tv_sec < 0)
 	ts.tv_sec = LONG_MAX; /* XXX */
-
-      reply_msgid = IO_SELECT_TIMEOUT_REPLY_MSGID;
     }
 
   if (sigmask)
@@ -152,40 +149,56 @@ _hurd_select (int nfds,
 	    d[i].type = type;
 	  }
 	else
-	  d[i].type = 0;
+	  {
+	    /* To be passed over.  */
+	    d[i].io_port = -1;
+	    d[i].type = 0;
+	  }
 
       HURD_CRITICAL_BEGIN;
       __mutex_lock (&_hurd_dtable_lock);
 
+      /* A descriptor is looked up also when nothing is asked about it: a
+	 bad one is reported whatever the events.  */
       for (i = 0; i < nfds; ++i)
-	if (d[i].type != 0)
-	  {
-	    const int fd = (int) d[i].io_port;
+	{
+	  const int fd = (int) d[i].io_port;
 
-	    if (fd < _hurd_dtablesize)
-	      {
-		d[i].cell = _hurd_dtable[fd];
-		if (d[i].cell != NULL)
-		  {
-		    d[i].io_port = _hurd_port_get (&d[i].cell->port,
-						   &d[i].ulink);
-		    if (d[i].io_port != MACH_PORT_NULL)
+	  if (fd < 0)
+	    continue;
+
+	  if (fd < _hurd_dtablesize)
+	    {
+	      d[i].cell = _hurd_dtable[fd];
+	      if (d[i].cell != NULL)
+		{
+		  d[i].io_port = _hurd_port_get (&d[i].cell->port,
+						 &d[i].ulink);
+		  if (d[i].io_port != MACH_PORT_NULL)
+		    {
+		      if (d[i].type == 0)
+			/* No request will go to it.  */
+			_hurd_port_free (&d[i].cell->port, &d[i].ulink,
+					 d[i].io_port);
 		      continue;
-		  }
-	      }
+		    }
+		}
+	    }
 
-	    /* Bogus descriptor, make it EBADF already.  */
-	    d[i].error = EBADF;
-	    d[i].type = SELECT_ERROR;
-	    error = 1;
-	  }
+	  /* Bogus descriptor, make it EBADF already.  */
+	  d[i].error = EBADF;
+	  d[i].type = SELECT_ERROR;
+	  error = 1;
+	}
 
       __mutex_unlock (&_hurd_dtable_lock);
       HURD_CRITICAL_END;
 
       if (error)
 	{
-	  /* Set timeout to 0.  */
+	  /* A bad descriptor is an event: ask the others with a time limit
+	     which has passed, whether or not the caller gave one.  */
+	  timeout = &no_wait;
 	  err = __clock_gettime (CLOCK_REALTIME, &ts);
 	  if (err)
 	    {
@@ -204,11 +217,20 @@ _hurd_select (int nfds,
 	      errno = err;
 	      return -1;
 	    }
-	  reply_msgid = IO_SELECT_TIMEOUT_REPLY_MSGID;
 	}
 
-      lastfd = i - 1;
-      firstfd = i == 0 ? lastfd : 0;
+      /* When every descriptor is negative or bad there is nothing to ask,
+	 and we wait as without descriptors.  */
+      for (i = 0; i < nfds; ++i)
+	if (d[i].type != 0 && d[i].type != SELECT_ERROR)
+	  break;
+      if (i < nfds)
+	{
+	  firstfd = 0;
+	  lastfd = nfds - 1;
+	}
+      else
+	firstfd = lastfd = -1;
     }
   else
     {
@@ -285,6 +307,11 @@ _hurd_select (int nfds,
 
   err = 0;
   got = 0;
+
+  /* The requests sent below and the replies awaited after them both go by
+     whether there is a time limit.  */
+  reply_msgid = (timeout == NULL
+		 ? IO_SELECT_REPLY_MSGID : IO_SELECT_TIMEOUT_REPLY_MSGID);
 
   /* Send them all io_select request messages.  */
 
@@ -547,11 +574,14 @@ _hurd_select (int nfds,
       __mach_port_destroy (__mach_task_self (), sigport);
     }
 
-  if ((firstfd == -1 && sigport == MACH_PORT_NULL)
-      || ((firstfd != lastfd || sigport != MACH_PORT_NULL) && portset != MACH_PORT_NULL))
+  if (portset != sigport
+      && ((firstfd == -1 && sigport == MACH_PORT_NULL)
+	  || ((firstfd != lastfd || sigport != MACH_PORT_NULL)
+	      && portset != MACH_PORT_NULL)))
     /* Destroy PORTSET, but only if it's not actually the reply port for a
        single descriptor (in which case it's destroyed in the previous loop;
-       not doing it here is just a bit more efficient).  */
+       not doing it here is just a bit more efficient), nor SIGPORT, which
+       is destroyed above.  */
     __mach_port_destroy (__mach_task_self (), portset);
 
   if (err)
@@ -562,38 +592,45 @@ _hurd_select (int nfds,
     }
 
   if (pollfds)
-    /* Fill in the `revents' members of the user's array.  */
-    for (i = 0; i < nfds; ++i)
-      {
-	int type = d[i].type;
-	int revents = 0;
+    {
+      /* Fill in the `revents' members of the user's array, and count those
+	 which have any: a bad descriptor is one of them, and it was not
+	 counted among the replies.  */
+      ready = 0;
+      for (i = 0; i < nfds; ++i)
+	{
+	  int type = d[i].type;
+	  int revents = 0;
 
-	if (type & SELECT_ERROR)
-	  switch (d[i].error)
-	    {
-	      case EPIPE:
-		revents = POLLHUP;
-		break;
-	      case EBADF:
-		revents = POLLNVAL;
-		break;
-	      default:
-		revents = POLLERR;
-		break;
-	    }
-	else
-	  if (type & SELECT_RETURNED)
-	    {
-	      if (type & SELECT_READ)
-		revents |= POLLIN;
-	      if (type & SELECT_WRITE)
-		revents |= POLLOUT;
-	      if (type & SELECT_URG)
-		revents |= POLLPRI;
-	    }
+	  if (type & SELECT_ERROR)
+	    switch (d[i].error)
+	      {
+		case EPIPE:
+		  revents = POLLHUP;
+		  break;
+		case EBADF:
+		  revents = POLLNVAL;
+		  break;
+		default:
+		  revents = POLLERR;
+		  break;
+	      }
+	  else
+	    if (type & SELECT_RETURNED)
+	      {
+		if (type & SELECT_READ)
+		  revents |= POLLIN;
+		if (type & SELECT_WRITE)
+		  revents |= POLLOUT;
+		if (type & SELECT_URG)
+		  revents |= POLLPRI;
+	      }
 
-	pollfds[i].revents = revents;
-      }
+	  pollfds[i].revents = revents;
+	  if (revents)
+	    ++ready;
+	}
+    }
   else
     {
       /* Below we recalculate READY to include an increment for each operation

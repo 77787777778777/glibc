@@ -200,6 +200,8 @@ include ../mach/Machrules
 libhurduser-routines += RPC_gsync_wait_intr
 tests += tst-thread-cancel-hook
 $(objpfx)tst-thread-cancel-hook: $(shared-thread-library)
+tests += tst-fork-signal
+$(objpfx)tst-fork-signal: $(shared-thread-library)
 include ../Rules
 
 # intr-rpc.defs defines the INTR_INTERFACE macro to make the generated RPC

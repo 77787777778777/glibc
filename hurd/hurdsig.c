@@ -80,6 +80,26 @@ default_sigaction (struct sigaction actions[NSIG])
     actions[signo] = actions[0];
 }
 
+/* Lock _hurd_siglock and LOCK, which is the lock of a sigstate.  The signal
+   thread waits for either of the two while it holds the other: for
+   _hurd_siglock in post_signal, for a sigstate in post_all_pending_signals.
+   So no other thread may do so.  */
+void
+_hurd_siglock_lock_with (spin_lock_t *lock)
+{
+  while (1)
+    {
+      __mutex_lock (&_hurd_siglock);
+      if (__spin_try_lock (lock))
+	return;
+      __mutex_unlock (&_hurd_siglock);
+
+      /* Wait until LOCK was free.  */
+      __spin_lock (lock);
+      __spin_unlock (lock);
+    }
+}
+
 struct hurd_sigstate *
 _hurd_thread_sigstate (thread_t thread)
 {

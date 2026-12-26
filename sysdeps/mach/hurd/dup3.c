@@ -22,6 +22,7 @@
 #include <unistd.h>
 #include <hurd.h>
 #include <hurd/fd.h>
+#include <hurd/resource.h>
 
 /* Duplicate FD to FD2, closing the old FD2 and making FD2 be
    open on the same file as FD is, and setting FD2's flags according to FLAGS.
@@ -62,8 +63,15 @@ __dup3 (int fd, int fd2, int flags)
       int d_flags = d->flags;
       io_t ctty = _hurd_port_get (&d->ctty, &ctty_ulink);
       io_t port = _hurd_port_locked_get (&d->port, &ulink); /* Unlocks D.  */
+      rlim_t limit;
 
-      if (fd2 < 0)
+      __mutex_lock (&_hurd_rlimit_lock);
+      limit = _hurd_rlimits[RLIMIT_NOFILE].rlim_cur;
+      __mutex_unlock (&_hurd_rlimit_lock);
+
+      /* A number at or above the limit is refused even where the table,
+	 larger once, has a slot for it.  */
+      if (fd2 < 0 || fd2 >= limit)
 	fd2 = __hurd_fail (EBADF);
       else
 	{

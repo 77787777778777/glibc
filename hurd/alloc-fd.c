@@ -22,14 +22,15 @@
 #include "hurdmalloc.h"		/* XXX */
 
 /* Allocate a new file descriptor and return it, locked.  The new
-   descriptor number will be no less than FIRST_FD.  If the table is full,
-   set errno to EMFILE and return NULL.  If FIRST_FD is negative or bigger
-   than the size of the table, set errno to EINVAL and return NULL.  */
+   descriptor number will be no less than FIRST_FD and below the resource
+   limit.  If no such number is free, set errno to EMFILE and return NULL.
+   If FIRST_FD is negative or not below the limit, set errno to EINVAL and
+   return NULL.  */
 
 struct hurd_fd *
 _hurd_alloc_fd (int *fd, int first_fd)
 {
-  int i;
+  int i, end;
   void *crit;
   rlim_t rlimit;
 
@@ -40,8 +41,17 @@ _hurd_alloc_fd (int *fd, int first_fd)
 
   __mutex_lock (&_hurd_dtable_lock);
 
+  __mutex_lock (&_hurd_rlimit_lock);
+  rlimit = _hurd_rlimits[RLIMIT_OFILE].rlim_cur;
+  __mutex_unlock (&_hurd_rlimit_lock);
+
  search:
-  for (i = first_fd; i < _hurd_dtablesize; ++i)
+  /* The table stays as large as it has ever been, so the limit, which may
+     have been lowered since, ends the search as well.  */
+  end = _hurd_dtablesize;
+  if (rlimit < end)
+    end = rlimit;
+  for (i = first_fd; i < end; ++i)
     {
       struct hurd_fd *d = _hurd_dtable[i];
       if (d == NULL)
@@ -71,10 +81,6 @@ _hurd_alloc_fd (int *fd, int first_fd)
       else
 	__spin_unlock (&d->port.lock);
     }
-
-  __mutex_lock (&_hurd_rlimit_lock);
-  rlimit = _hurd_rlimits[RLIMIT_OFILE].rlim_cur;
-  __mutex_unlock (&_hurd_rlimit_lock);
 
   if (first_fd < rlimit)
     {
@@ -127,7 +133,9 @@ _hurd_alloc_fd (int *fd, int first_fd)
 	__hurd_fail (EMFILE);
     }
   else
-    __hurd_fail (EINVAL);	/* Bogus FIRST_FD value.  */
+    /* Bogus FIRST_FD value, except that with a limit of zero even the first
+       number is out: a new descriptor then fails as for a full table.  */
+    __hurd_fail (first_fd == 0 ? EMFILE : EINVAL);
 
  out:
   __mutex_unlock (&_hurd_dtable_lock);

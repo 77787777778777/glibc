@@ -30,6 +30,7 @@
 #include <limits.h>
 #include <time.h>
 #include <sysdep-cancel.h>
+#include <reltime-ms.h>
 
 /* All user select types.  */
 #define SELECT_ALL (SELECT_READ | SELECT_WRITE | SELECT_URG)
@@ -432,13 +433,18 @@ _hurd_select (int nfds,
 	} msg;
       mach_msg_option_t options;
       error_t msgerr;
+      struct timespec from;
 
       /* We rely on servers to implement the timeout, but when there are none,
 	 do it on the client side.  */
       if (timeout != NULL && firstfd == -1)
 	{
+	  /* As a relative time, counted on the clock which is not set.  */
+	  int mlsec = reltime_ms (timeout);
+
 	  options = MACH_RCV_TIMEOUT;
-	  to = timeout->tv_sec * 1000 + (timeout->tv_nsec + 999999) / 1000000;
+	  to = mlsec < 0 ? 0 : mlsec;
+	  __clock_gettime (CLOCK_MONOTONIC, &from);
 	}
       else
 	{
@@ -446,6 +452,7 @@ _hurd_select (int nfds,
 	  to = MACH_MSG_TIMEOUT_NONE;
 	}
 
+    again:;
       int cancel_oldtype = LIBC_CANCEL_ASYNC();
       while ((msgerr = __mach_msg (&msg.head,
 				   MACH_RCV_MSG | MACH_RCV_INTERRUPT | options,
@@ -550,6 +557,21 @@ _hurd_select (int nfds,
 	    }
 	}
       LIBC_CANCEL_RESET (cancel_oldtype);
+
+      if (msgerr == MACH_RCV_TIMED_OUT && !err
+	  && timeout != NULL && firstfd == -1)
+	{
+	  /* Our wait is cut, and the kernel may end it up to a tick early:
+	     wait again until there is no time left.  The signal mask and the
+	     signal port stay as they are meanwhile.  */
+	  int mlsec = reltime_left (&from, timeout, CLOCK_MONOTONIC);
+
+	  if (mlsec >= 0)
+	    {
+	      to = mlsec;
+	      goto again;
+	    }
+	}
 
       if (msgerr == MACH_RCV_INTERRUPTED)
 	/* Interruption on our side (e.g. signal reception).  */

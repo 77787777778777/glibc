@@ -113,7 +113,9 @@ retry:
 	     ++p)
 	  __mutex_lock (*p);
       }
-      __mutex_lock (&_hurd_siglock);
+      /* Keep our SS locked, too, until the other threads are stopped, so they
+	 don't get a chance to have it locked in the copied space.  */
+      _hurd_siglock_lock_with (&ss->lock);
 
       /* Acquire malloc locks.  This needs to come last because fork
 	 handlers may use malloc, and the libio list lock has an
@@ -132,10 +134,6 @@ retry:
 	__spin_lock (&_hurd_ports[i].lock);
       ports_locked = 1;
 
-
-      /* Keep our SS locked while stopping other threads, so they don't get a
-         chance to have it locked in the copied space.  */
-      __spin_lock (&ss->lock);
       /* Stop all other threads while copying the address space,
 	 so nothing changes.  */
       err = __proc_dostop (_hurd_ports[INIT_PORT_PROC].port, ss->thread);

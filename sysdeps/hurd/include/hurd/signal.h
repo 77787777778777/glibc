@@ -12,6 +12,9 @@ extern int _hurd_sigstate_is_global_rcv (const struct hurd_sigstate *ss);
 
 #ifndef _ISOMAC
 
+/* Lock _hurd_siglock and LOCK, which is the lock of a sigstate.  */
+extern void _hurd_siglock_lock_with (spin_lock_t *lock) attribute_hidden;
+
 #include <bits/types/error_t.h>
 extern error_t __sigthreadmask (struct hurd_sigstate *ss, int how,
 				const sigset_t *set, sigset_t *oset, int clear_pending);

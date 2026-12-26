@@ -1079,10 +1079,10 @@ post_signal (struct hurd_sigstate *ss,
 
   /* Global signal: find a thread ready to accept it now (matters
      for untraced signals; the pending mask would de-untrace them).
-     Select with trylocks, then convert to the wrapper invariant
-     ("locked means wrapper-locked") so the next lock/unlock
-     pairing on the receiver cannot wedge.  The scan never
-     blocks: locked receivers are skipped, delivery deferred.  */
+     SS is then the global sigstate, so its lock, the global lock,
+     is already held: trying to take it again would fail and no
+     receiver would ever be found.  The scan never blocks: locked
+     receivers are skipped, delivery deferred.  */
   if (ss->thread == MACH_PORT_NULL)
   {
     struct hurd_sigstate *rss = NULL;
@@ -1094,42 +1094,29 @@ post_signal (struct hurd_sigstate *ss,
 	if (! _hurd_sigstate_is_global_rcv (cand))
 	  continue;
 
-	/* The global lock is taken by the wrapper for every receiver,
-	   so try it first; never block on a possibly stranded lock
-	   (a thread can die or longjmp away holding it, and blocking
-	   the signal thread here would strand every exception reply).
-	   Skipping a locked receiver only defers its pending signals
-	   to a later poll, which is harmless.  */
-	if (! __spin_try_lock (&_hurd_global_sigstate->lock))
-	  continue;
+	/* Never block on a possibly stranded lock (a thread can die or
+	   longjmp away holding it, and blocking the signal thread here
+	   would strand every exception reply).  If no receiver is
+	   found, the signal is left pending in the global sigstate and
+	   posted to a thread afterwards.  */
 	if (! __spin_try_lock (&cand->lock))
-	  {
-	    __spin_unlock (&_hurd_global_sigstate->lock);
-	    continue;
-	  }
+	  continue;
 	if (! __sigismember (&cand->blocked, signo))
 	  {
 	    rss = cand;
 	    break;
 	  }
 	__spin_unlock (&cand->lock);
-	__spin_unlock (&_hurd_global_sigstate->lock);
-      }
-    if (rss != NULL)
-      {
-	__spin_unlock (&rss->lock);
-	__spin_unlock (&_hurd_global_sigstate->lock);
       }
     __mutex_unlock (&_hurd_siglock);
 
     if (rss != NULL)
       {
-	/* Convert the held trylocks (global + rss->lock) to the
-	   wrapper invariant instead of unlocking and re-blocking,
-	   which could park on a lock stranded after selection.
-	   Both locks are held continuously, so no other thread can
-	   win rss in between.  Drop only the process-wide ss lock. */
-	_hurd_sigstate_unlock (ss);
+	/* The global lock and rss->lock are what _hurd_sigstate_lock
+	   (rss) would have taken: record the holder as it does, so
+	   that unlocking rss releases both.  Neither is released in
+	   between, so no other thread can win rss.  */
+	ss->debug_owner = MACH_PORT_NULL;
 	ss = rss;
 	ss->debug_owner = _hurd_msgport_thread;
 	ss->lock_global_held = 1;
@@ -1849,6 +1836,9 @@ signal_allowed (int signo, mach_port_t refport)
   return 0;
 }
 
+/* Set by setitimer, to be called on each expiry of ITIMER_REAL.  */
+void (*_hurd_itimer_expired) (void);
+
 /* Implement the sig_post RPC from <hurd/msg.defs>;
    sent when someone wants us to get a signal.  */
 kern_return_t
@@ -1865,6 +1855,10 @@ _S_msg_sig_post (mach_port_t me,
 
   d.code = d.exc_subcode = (int) sigcode;
   d.exc = 0;
+
+  /* The timer thread of setitimer saying that the timer has expired.  */
+  if (signo == SIGALRM && d.code == SI_TIMER && _hurd_itimer_expired != NULL)
+    (*_hurd_itimer_expired) ();
 
   /* Post the signal to a global receiver thread (or mark it pending in
      the global sigstate).  This will reply when the signal can be

@@ -53,6 +53,7 @@ tests := \
   tst-minsigstksz-3a \
   tst-minsigstksz-4 \
   tst-minsigstksz-5 \
+  tst-ptrace-cont-signal \
   tst-raise \
   tst-sigaction \
   tst-sigisemptyset \
@@ -61,6 +62,7 @@ tests := \
   tst-sigset2 \
   tst-sigsimple \
   tst-sigtimedwait-timeout \
+  tst-sigwait-alarm \
   tst-sigwait-eintr \
 # tests
 

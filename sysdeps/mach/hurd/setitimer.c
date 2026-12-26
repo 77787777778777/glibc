@@ -289,6 +289,10 @@ setitimer_locked (const struct itimerval *new, struct itimerval *old)
       }
       elapsed = now;
       subtract_timeval (&elapsed, &_hurd_itimer_started);
+      if (elapsed.tv_sec < 0)
+	/* The clock has gone back.  Nothing has passed as far as we know, and
+	   a timer which is disabled has no time left.  */
+	elapsed = (struct timeval) { };
       remaining = _hurd_itimerval.it_value;
       if (timercmp (&remaining, &elapsed, <))
 	{

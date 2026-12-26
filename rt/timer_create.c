@@ -49,8 +49,20 @@ __timer_create (clockid_t clock_id, struct sigevent *evp, timer_t *timerid)
       return -1;
     }
 
-  if (clock_id != CLOCK_REALTIME)
+  switch (clock_id)
     {
+    case CLOCK_REALTIME:
+    case CLOCK_MONOTONIC:
+      break;
+
+    case CLOCK_MONOTONIC_RAW:
+    case CLOCK_REALTIME_COARSE:
+    case CLOCK_MONOTONIC_COARSE:
+      /* These clocks can be read, but cannot drive a timer.  */
+      __set_errno (ENOTSUP);
+      return -1;
+
+    default:
       __set_errno (EINVAL);
       return -1;
     }
@@ -142,7 +154,7 @@ __timer_create (clockid_t clock_id, struct sigevent *evp, timer_t *timerid)
     }
 
   newtimer->clock = clock_id;
-  newtimer->abstime = 0;
+  newtimer->expiry_clock = clock_id;
   newtimer->armed = 0;
   newtimer->thread = thread;
 

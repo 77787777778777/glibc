@@ -42,7 +42,7 @@ __timer_gettime (timer_t timerid, struct itimerspec *value)
   if (valid) {
     armed = timer->armed;
     expiry = timer->expirytime;
-    clock = timer->clock;
+    clock = timer->expiry_clock;
     value->it_interval = timer->value.it_interval;
   }
 

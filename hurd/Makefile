@@ -23,6 +23,8 @@ tests := test-sig-xstate \
 	test-sig-rpc-interrupted
 $(objpfx)test-sig-xstate: $(shared-thread-library)
 $(objpfx)test-sig-rpc-interrupted: $(shared-thread-library) $(objdir)/hurd/libhurduser.so
+tests += tst-thread-names
+$(objpfx)tst-thread-names: $(shared-thread-library) $(objdir)/mach/libmachuser.so
 
 headers = \
   $(interface-headers) \

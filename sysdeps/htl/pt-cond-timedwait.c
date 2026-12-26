@@ -90,7 +90,7 @@ __pthread_cond_timedwait_internal (pthread_cond_t *cond,
 				   const struct timespec *abstime)
 {
   error_t err;
-  int cancelled, oldtype, drain;
+  int cancelled, oldtype, drain, lock_err;
   clockid_t clock_id;
 
   if (clockid != -1)
@@ -216,10 +216,12 @@ __pthread_cond_timedwait_internal (pthread_cond_t *cond,
   HURD_CRITICAL_END;
 
   /* Reacquire MUTEX before returning/cancelling.  */
-  __pthread_mutex_lock (mutex);
+  lock_err = __pthread_mutex_lock (mutex);
 
   if (cancelled)
     __pthread_exit (PTHREAD_CANCELED);
 
-  return err;
+  /* A robust mutex whose owner has died, or which cannot be recovered, is to
+     be reported, also when the wait has timed out.  */
+  return lock_err != 0 ? lock_err : err;
 }

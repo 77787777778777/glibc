@@ -170,17 +170,10 @@ _hurd_thread_sigstate (thread_t thread)
     struct hurd_sigstate *s = _hurd_global_sigstate;
     if (s)
       {
-	/* Do not spin on the global lock while holding
-	   _hurd_siglock: the signal thread holds the global
-	   lock for the whole of a post and needs _hurd_siglock
-	   inside it (global preemptor check), so blocking here
-	   on the global lock with siglock held deadlocks the
-	   process (ABBA).  Drop siglock while spinning on the
-	   global lock, then rescan: a concurrent creator for
-	   the same thread may have linked its sigstate
-	   meanwhile, in which case ours is redundant.  */
-	__spin_lock (&s->lock);
-	__mutex_lock (&_hurd_siglock);
+	/* Rescan: a concurrent creator for the same thread may
+	   have linked its sigstate meanwhile, in which case ours
+	   is redundant.  */
+	_hurd_siglock_lock_with (&s->lock);
 	for (struct hurd_sigstate *e = _hurd_sigstates; e != NULL;
 	     e = e->next)
 	  if (e->thread == thread)

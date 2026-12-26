@@ -28,6 +28,8 @@ $(objpfx)test-sig-xstate: $(shared-thread-library)
 $(objpfx)test-sig-rpc-interrupted: $(shared-thread-library) $(objdir)/hurd/libhurduser.so
 tests += tst-thread-names
 $(objpfx)tst-thread-names: $(shared-thread-library) $(objdir)/mach/libmachuser.so
+tests += tst-abort-sigthread
+$(objpfx)tst-abort-sigthread: $(shared-thread-library) $(objdir)/hurd/libhurduser.so
 
 headers = \
   $(interface-headers) \

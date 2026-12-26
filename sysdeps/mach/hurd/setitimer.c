@@ -27,6 +27,7 @@
 #include <mach.h>
 #include <mach/message.h>
 #include <mach/setup-thread.h>
+#include <thread_state.h>
 
 /* XXX Temporary cheezoid implementation of ITIMER_REAL/SIGALRM.  */
 
@@ -111,9 +112,8 @@ timer_thread (void)
 	  break;
 
 	case MACH_RCV_INTERRUPTED:
-	  /* We were thread_abort'd.  This is to tell us that
-	     _hurd_itimerval has changed and we need to reexamine it
-	     and start waiting with the new timeout value.  */
+	  /* We were thread_abort'd.  Reexamine _hurd_itimerval and start
+	     waiting with its timeout value.  */
 	  break;
 
 	case MACH_MSG_SUCCESS:
@@ -127,6 +127,33 @@ timer_thread (void)
 	  break;
 	}
     }
+}
+
+
+/* Stop the timer thread, so that it does not see a change of the timer half
+   done, or the time zero of a disabled timer: that would have expired at once,
+   again and again.  It may have been stopped after it read the time and before
+   it waits, or between that and telling the signal thread, so let it begin
+   anew when it is resumed.  */
+static error_t
+stop_itimer_thread (void)
+{
+  struct machine_thread_state state;
+  mach_msg_type_number_t count = MACHINE_THREAD_STATE_COUNT;
+  error_t err;
+
+  if ((err = __thread_suspend (_hurd_itimer_thread))
+      || (err = __thread_abort (_hurd_itimer_thread))
+      || (err = __thread_get_state (_hurd_itimer_thread,
+				    MACHINE_THREAD_STATE_FLAVOR,
+				    (natural_t *) &state, &count)))
+    return err;
+
+  MACHINE_THREAD_STATE_SETUP_CALL (&state, _hurd_itimer_thread_stack_base,
+				   _hurd_itimer_thread_stack_size,
+				   &timer_thread);
+  return __thread_set_state (_hurd_itimer_thread, MACHINE_THREAD_STATE_FLAVOR,
+			     (natural_t *) &state, count);
 }
 
 
@@ -190,6 +217,16 @@ setitimer_locked (const struct itimerval *new, struct itimerval *old)
   newval = *new;
   quantize_timeval (&newval.it_interval);
   quantize_timeval (&newval.it_value);
+
+  if (_hurd_itimer_thread != MACH_PORT_NULL && !_hurd_itimer_thread_suspended)
+    {
+      if (stop_itimer_thread ())
+	/* If we can't save it for later, nuke it.  */
+	kill_itimer_thread ();
+      else
+	_hurd_itimer_thread_suspended = 1;
+    }
+
   if ((newval.it_value.tv_sec | newval.it_value.tv_usec) != 0)
     {
       /* Make sure the itimer thread is set up.  */
@@ -271,51 +308,19 @@ setitimer_locked (const struct itimerval *new, struct itimerval *old)
       _hurd_itimer_started = now;
     }
 
-  /* Load the new itimer value.  */
+  /* Load the new itimer value, and let the timer thread wait for it.  */
   if ((newval.it_value.tv_sec | newval.it_value.tv_usec) != 0)
-    _hurd_itimerval = newval;
-  else
-    _hurd_itimerval = (struct itimerval) { };
-
-  if ((newval.it_value.tv_sec | newval.it_value.tv_usec) == 0)
     {
-      /* Disable the itimer.  */
-      if (_hurd_itimer_thread && !_hurd_itimer_thread_suspended)
-	{
-	  /* Suspend the itimer thread so it does nothing.  Then abort its
-	     kernel context so that when the thread is resumed, mach_msg
-	     will return to timer_thread (below) and it will fetch new
-	     values from _hurd_itimerval.  */
-	  if ((err = __thread_suspend (_hurd_itimer_thread))
-	      || (err = __thread_abort (_hurd_itimer_thread)))
-	    /* If we can't save it for later, nuke it.  */
-	    kill_itimer_thread ();
-	  else
-	    _hurd_itimer_thread_suspended = 1;
-	}
-    }
-  /* See if the timeout changed.  If so, we must alert the itimer thread.  */
-  else if (remaining.tv_sec != newval.it_value.tv_sec
-	   || remaining.tv_usec != newval.it_value.tv_usec)
-    {
-      /* The timeout value is changing.  Tell the itimer thread to
-	 reexamine it and start counting down.  If the itimer thread is
-	 marked as suspended, either we just created it, or it was
-	 suspended and thread_abort'd last time the itimer was disabled;
-	 either way it will wake up and start waiting for the new timeout
-	 value when we resume it.  If it is not suspended, the itimer
-	 thread is waiting to deliver a pending alarm that we will override
-	 (since it would come later than the new alarm being set);
-	 thread_abort will make mach_msg return MACH_RCV_INTERRUPTED, so it
-	 will loop around and use the new timeout value.  */
-      if (err = (_hurd_itimer_thread_suspended
-		 ? __thread_resume : __thread_abort) (_hurd_itimer_thread))
+      _hurd_itimerval = newval;
+      if (err = __thread_resume (_hurd_itimer_thread))
 	{
 	  kill_itimer_thread ();
 	  goto out;
 	}
       _hurd_itimer_thread_suspended = 0;
     }
+  else
+    _hurd_itimerval = (struct itimerval) { };
 
   if (old != NULL)
     {

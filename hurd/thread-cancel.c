@@ -101,16 +101,14 @@ hurd_thread_cancel (thread_t thread)
 	if (ss->intr_port == MACH_PORT_NULL
 	    || ss->intr_port == __mach_task_self ()
 	    || __spin_lock_locked (&ss->lock)
-	    /* PC == in_trap alone is also the just-returned-from-trap
-	       state (SYSRETURN holds the mach_msg result); only the
-	       blocked-in-receive subcase (SYSRETURN ==
-	       MACH_RCV_INTERRUPTED, as _hurdsig_abort_rpcs itself
-	       requires) is warpable.  Warping a just-returned victim
-	       would rewrite state it is already unwinding from. */
-	    || ! ((state.basic.PC >= (uintptr_t) &_hurd_intr_rpc_msg_about_to
-		   && state.basic.PC < (uintptr_t) &_hurd_intr_rpc_msg_in_trap)
-		  || (state.basic.PC == (uintptr_t) &_hurd_intr_rpc_msg_in_trap
-		      && state.basic.SYSRETURN == MACH_RCV_INTERRUPTED)))
+	    /* A victim which is blocked in the trap has its PC behind
+	       it, just as one which has returned from it.  Which of
+	       the two it is, and whether the server has to be told,
+	       shows only in the result after thread_abort, so leave
+	       that to _hurdsig_abort_rpcs: it aborts the victim first
+	       and does not touch one which has returned.  */
+	    || state.basic.PC < (uintptr_t) &_hurd_intr_rpc_msg_about_to
+	    || state.basic.PC > (uintptr_t) &_hurd_intr_rpc_msg_in_trap)
 	  {
 	    /* Defer the warp; still wake a hook-registered wait
 	       (hurd cond waits) so the victim observes the flag

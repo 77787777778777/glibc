@@ -217,6 +217,8 @@ endif
 
 ifeq (misc, $(subdir))
 sysdep_routines += writev_nocancel writev_nocancel_nostatus mremap
+tests += tst-brk-threads
+$(objpfx)tst-brk-threads: $(shared-thread-library)
 endif
 
 ifeq ($(subdir),sunrpc)

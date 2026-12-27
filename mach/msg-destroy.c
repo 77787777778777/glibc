@@ -151,18 +151,19 @@ mach_msg_destroy_port (mach_port_t port, mach_msg_type_name_t type)
 	break;
 
       case MACH_MSG_TYPE_MAKE_SEND:
-	/* create a send right and then destroy it */
-	(void) __mach_port_insert_right(mach_task_self(), port,
-					port, MACH_MSG_TYPE_MAKE_SEND);
-	(void) __mach_port_deallocate(mach_task_self(), port);
+	/* create a send right and then destroy it; when there is no such
+	   receive right any more, the name may be that of another right */
+	if (! __mach_port_insert_right(mach_task_self(), port,
+				       port, MACH_MSG_TYPE_MAKE_SEND))
+	  (void) __mach_port_deallocate(mach_task_self(), port);
 	break;
 
       case MACH_MSG_TYPE_MAKE_SEND_ONCE:
-	/* create a send-once right and then destroy it */
-	(void) __mach_port_extract_right(mach_task_self(), port,
-					 MACH_MSG_TYPE_MAKE_SEND_ONCE,
-					 &port, &type);
-	(void) __mach_port_deallocate(mach_task_self(), port);
+	/* likewise with a send-once right */
+	if (! __mach_port_extract_right(mach_task_self(), port,
+					MACH_MSG_TYPE_MAKE_SEND_ONCE,
+					&port, &type))
+	  (void) __mach_port_deallocate(mach_task_self(), port);
 	break;
     }
 }

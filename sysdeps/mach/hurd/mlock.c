@@ -19,8 +19,10 @@
 #include <sys/types.h>
 #include <sys/mman.h>
 #include <errno.h>
+#include <atomic.h>
 #include <hurd.h>
 #include <mach/mach_host.h>
+#include <memory-locked.h>
 
 /* Guarantee all whole pages mapped by the range [ADDR,ADDR+LEN) to
    be memory resident.  */
@@ -35,6 +37,8 @@ mlock (const void *addr, size_t len)
   err = __get_privileged_ports (&host, NULL);
   if (err)
     host = __mach_host_self();
+
+  atomic_store_relaxed (&__hurd_memory_locked, true);
 
   page = trunc_page ((vm_address_t) addr);
   len = round_page ((vm_address_t) addr + len) - page;

@@ -294,3 +294,13 @@ failed_stack_alloc:
 failed:
   return err;
 }
+
+/* The rest of libc refers to these only weakly.  A static program with threads
+   needs them, whether it is linked with -lpthread or not: the first four even
+   before main, when the signal thread is made, and the last one for
+   pthread_cancel to end a call that waits.  */
+PTHREAD_STATIC_FN_REQUIRE (__pthread_initialize_minimal)
+PTHREAD_STATIC_FN_REQUIRE (__pthread_detach)
+PTHREAD_STATIC_FN_REQUIRE (__pthread_getattr_np)
+PTHREAD_STATIC_FN_REQUIRE (__pthread_attr_getstack)
+PTHREAD_STATIC_FN_REQUIRE (__pthread_enable_asynccancel)

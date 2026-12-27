@@ -57,6 +57,8 @@ initialize_pthread (struct __pthread *new)
   new->state_lock = (pthread_mutex_t) PTHREAD_MUTEX_INITIALIZER;
   new->state_cond = (pthread_cond_t) PTHREAD_COND_INITIALIZER;
   new->terminated = FALSE;
+  new->exit_lock = LLL_LOCK_INITIALIZER;
+  new->exiting = false;
 
   memset (&new->res_state, '\0', sizeof (new->res_state));
 

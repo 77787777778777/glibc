@@ -271,4 +271,12 @@ libc_hidden_proto (__pthread_create)
 # define pthread_cleanup_combined_pop   __pthread_cleanup_pop
 #endif
 
+/* Makes a static program which gets the file with this in it get the function
+   NAME too.  */
+#ifdef SHARED
+# define PTHREAD_STATIC_FN_REQUIRE(name)
+#else
+# define PTHREAD_STATIC_FN_REQUIRE(name) __asm (".globl " #name);
+#endif
+
 #endif	/* pthreadP.h */

@@ -35,8 +35,11 @@ __pthread_sigstate_init (struct __pthread *thread)
      on, the message thread is created, which must not be marked either.  */
   if (do_init_global)
     {
+      /* As in __pthread_sigstate.  */
+      void *crit = _hurd_critical_section_lock ();
       struct hurd_sigstate *ss = _hurd_thread_sigstate (thread->kernel_thread);
       _hurd_sigstate_set_global_rcv (ss);
+      _hurd_critical_section_unlock (crit);
     }
   else if (GL (dl_pthread_num_threads) >= 2)
     do_init_global = 1;

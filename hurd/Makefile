@@ -204,6 +204,9 @@ include ../mach/Machrules
 libhurduser-routines += RPC_gsync_wait_intr
 tests += tst-thread-cancel-hook
 $(objpfx)tst-thread-cancel-hook: $(shared-thread-library)
+tests += tst-thread-cancel-rpc
+$(objpfx)tst-thread-cancel-rpc: $(shared-thread-library) \
+  $(objdir)/hurd/libhurduser.so $(objdir)/mach/libmachuser.so
 tests += tst-fork-signal tst-create-signal
 $(objpfx)tst-fork-signal: $(shared-thread-library)
 $(objpfx)tst-create-signal: $(shared-thread-library)

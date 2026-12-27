@@ -19,10 +19,13 @@
 #include <pthread.h>
 #include <assert.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <unistd.h>
 #include <sys/wait.h>
 #include <hurd.h>
+#include <hurd/msg.h>
 #include <hurd/signal.h>
+#include <lowlevellock.h>
 
 #include <pt-internal.h>
 #include <shlib-compat.h>
@@ -34,6 +37,8 @@ __pthread_kill (pthread_t thread, int sig)
   struct __pthread *pthread;
   struct hurd_signal_detail detail;
   struct hurd_sigstate *ss;
+  void *crit;
+  bool exiting;
 
   if (sig != 0)
     {
@@ -55,22 +60,47 @@ __pthread_kill (pthread_t thread, int sig)
   if (pthread == NULL)
     return ESRCH;
 
-  if (pthread->kernel_thread == MACH_PORT_DEAD)
-    /* The pthread ID is still valid but we cannot send a signal any more.  */
-    return 0;
-
-  ss = _hurd_thread_sigstate (pthread->kernel_thread);
-  assert (ss);
-
   if (sig == 0)
     return 0;
+  if (sig < 0 || sig >= NSIG)
+    return EINVAL;
 
   detail.exc = 0;
   detail.code = sig;
   detail.error = 0;
 
-  __spin_lock (&ss->lock);
-  return _hurd_raise_signal (ss, sig, &detail);
+  if (pthread == _pthread_self ())
+    {
+      ss = _hurd_self_sigstate ();
+      __spin_lock (&ss->lock);
+      return _hurd_raise_signal (ss, sig, &detail);
+    }
+
+  /* The signal state of a thread goes away when the thread exits, so hold
+     EXIT_LOCK until the signal is pending there.  A signal handler of ours
+     could want the same lock, so let it wait.  */
+  crit = _hurd_critical_section_lock ();
+  lll_lock (pthread->exit_lock, LLL_PRIVATE);
+  exiting = pthread->exiting;
+  if (!exiting)
+    {
+      ss = _hurd_thread_sigstate (pthread->kernel_thread);
+      assert (ss);
+      __spin_lock (&ss->lock);
+      __sigaddset (&ss->pending, sig);
+      ss->pending_data[sig] = detail;
+      __spin_unlock (&ss->lock);
+    }
+  lll_unlock (pthread->exit_lock, LLL_PRIVATE);
+  _hurd_critical_section_unlock (crit);
+
+  if (exiting)
+    /* The pthread ID is still valid but we cannot send a signal any more.  */
+    return 0;
+
+  /* Have the signal thread look for pending signals, as _hurd_raise_signal
+     does.  */
+  return __msg_sig_post (_hurd_msgport, 0, 0, __mach_task_self ());
 }
 
 versioned_symbol (libc, __pthread_kill, pthread_kill, GLIBC_2_43);

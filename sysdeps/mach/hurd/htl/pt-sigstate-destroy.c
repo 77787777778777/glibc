@@ -18,12 +18,23 @@
 
 #include <pthread.h>
 #include <hurd/signal.h>
+#include <lowlevellock.h>
 
 #include <pt-internal.h>
 
 void
 __pthread_sigstate_destroy (struct __pthread *thread)
 {
+  void *crit;
+
+  /* From here on __pthread_kill leaves THREAD alone.  One which has found its
+     signal state is done with it when we get the lock.  */
+  crit = _hurd_critical_section_lock ();
+  lll_lock (thread->exit_lock, LLL_PRIVATE);
+  thread->exiting = true;
+  lll_unlock (thread->exit_lock, LLL_PRIVATE);
+  _hurd_critical_section_unlock (crit);
+
   if (thread == _pthread_self ())
     {
       struct hurd_sigstate *ss = _hurd_self_sigstate ();

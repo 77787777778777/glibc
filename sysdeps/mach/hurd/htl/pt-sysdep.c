@@ -23,6 +23,7 @@
 #include <mach.h>
 #include <mach/mig_support.h>
 
+#include <lowlevellock.h>
 #include <pt-internal.h>
 #include <pthreadP.h>
 #include <stackinfo.h>
@@ -35,6 +36,9 @@ reset_pthread_total (void)
 {
   /* Only current thread remains */
   __pthread_total = 1;
+
+  /* A thread which has not come along may have been sending us a signal.  */
+  _pthread_self ()->exit_lock = LLL_LOCK_INITIALIZER;
 }
 
 /* This function is called from the Hurd-specific startup code.  It

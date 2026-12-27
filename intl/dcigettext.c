@@ -442,6 +442,18 @@ DCIGETTEXT (const char *domainname, const char *msgid1, const char *msgid2,
 	    : n == 1 ? (char *) msgid1 : (char *) msgid2);
 #endif
 
+#ifdef __LIBC_NO_TLS
+  /* Early Hurd startup installs only a minimal static TCB, before full
+     TLS, per-thread locale and malloc state exist.  No message catalog
+     can be loaded then, and entering the lookup/allocation path would
+     dereference uninitialized TLS state, so return the untranslated
+     message.  After full TLS init this check is constant false.  */
+  if (__LIBC_NO_TLS ())
+    return (plural == 0
+	    ? (char *) msgid1
+	    : n == 1 ? (char *) msgid1 : (char *) msgid2);
+#endif
+
   /* Preserve the `errno' value.  */
   saved_errno = errno;
 

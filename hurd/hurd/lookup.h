@@ -121,6 +121,8 @@ error_t hurd_directory_name_split (error_t (*use_init_port)
 				   file_t *dir, char **name);
 
 
+error_t __hurd_file_name_lookup_nofollow_check (file_t result, int flags);
+
 /* Process the values returned by `dir_lookup' et al, and loop doing
    `dir_lookup' calls until one returns FS_RETRY_NONE.  The arguments
    should be those just passed to and/or returned from `dir_lookup',

@@ -66,6 +66,9 @@ __hurd_file_name_lookup (error_t (*use_init_port)
   if (file_name[0] == '\0')
     return ENOENT;
 
+  const char *orig_file_name = file_name;
+  int orig_flags = flags;
+
   startport = (file_name[0] == '/') ? INIT_PORT_CRDIR : INIT_PORT_CWDIR;
   while (file_name[0] == '/')
     file_name++;
@@ -96,6 +99,57 @@ __hurd_file_name_lookup (error_t (*use_init_port)
     err = __hurd_file_name_lookup_retry (use_init_port, get_dtable_port,
 					 lookup, doretry, retryname,
 					 flags, mode, result);
+
+  if (err == EACCES && (orig_flags & O_NOFOLLOW)
+      && (orig_flags & (O_READ|O_WRITE|O_EXEC)))
+    {
+      /* O_NOTRANS makes libdiskfs refuse access to FIFOs and device nodes
+	 with EACCES before we can check the raw node.  Look up the raw node
+	 without access flags first, then retry the open without O_NOTRANS
+	 (and with O_NOLINK to avoid a symlink race) if it passes the
+	 O_NOFOLLOW check.  */
+      file_t probe;
+      error_t probe_err;
+      int probe_flags = orig_flags & (O_NOFOLLOW | O_NOLINK
+				      | O_NOTRANS | O_DIRECTORY | O_NONBLOCK);
+
+      probe_err = __hurd_file_name_lookup (use_init_port, get_dtable_port,
+					   lookup, orig_file_name,
+					   probe_flags, 0, &probe);
+      if (probe_err == ELOOP)
+	return ELOOP;
+      if (probe_err)
+	return err;
+
+      struct stat64 st;
+      error_t stat_err = __io_stat (probe, &st);
+      __mach_port_deallocate (__mach_task_self (), probe);
+      if (stat_err)
+	return err;
+
+      if (S_ISFIFO (st.st_mode) || S_ISCHR (st.st_mode)
+	  || S_ISBLK (st.st_mode) || S_ISSOCK (st.st_mode))
+	{
+	  int real_flags = (orig_flags & ~O_NOFOLLOW) | O_NOLINK;
+	  file_t real;
+
+	  err = __hurd_file_name_lookup (use_init_port, get_dtable_port,
+					 lookup, orig_file_name,
+					 real_flags, mode, &real);
+	  if (err)
+	    return err;
+
+	  err = __hurd_file_name_lookup_nofollow_check (real, orig_flags);
+	  if (err)
+	    {
+	      __mach_port_deallocate (__mach_task_self (), real);
+	      return err;
+	    }
+
+	  *result = real;
+	  return 0;
+	}
+    }
 
   return err;
 }

@@ -43,6 +43,52 @@ lookup_error (error_t error)
     }
 }
 
+/* Check the raw result of an O_NOFOLLOW lookup: in Linux, O_NOFOLLOW means
+   to reject symlinks.  If we did an O_NOLINK lookup above and io_stat here
+   to check for S_IFLNK only, a translator like firmlink could easily spoof
+   this check by not showing S_IFLNK, but in fact redirecting the lookup to
+   some other name (i.e. opening the very same holes a symlink would).
+   Instead the lookup uses O_NOTRANS, and this checks the underlying node: if
+   it has a translator set, and its owner is not root (st_uid 0) then we
+   reject it.  Since the motivation for this feature is security, and that
+   security presumes we trust the containing directory, this check
+   approximates the security of refusing symlinks while accepting mount
+   points.  Note that we actually permit something Linux doesn't: we follow
+   root-owned symlinks; if that is deemed undesirable, we can add a final
+   check for that one exception to our general translator-based rule.  */
+error_t
+__hurd_file_name_lookup_nofollow_check (file_t result, int flags)
+{
+  error_t err;
+  struct stat64 st;
+
+  err = __io_stat (result, &st);
+  if (err)
+    return err;
+
+  if (flags & O_DIRECTORY && !S_ISDIR (st.st_mode))
+    return ENOTDIR;
+  if (S_ISLNK (st.st_mode))
+    return ELOOP;
+  if (st.st_mode & (S_IPTRANS|S_IATRANS))
+    {
+      if (st.st_uid != 0)
+	return ELOOP;
+      else if (st.st_mode & S_IPTRANS)
+	{
+	  char buf[1024];
+	  char *trans = buf;
+	  mach_msg_type_number_t translen = sizeof buf;
+	  err = __file_get_translator (result, &trans, &translen);
+	  if (!err
+	      && translen > sizeof _HURD_SYMLINK
+	      && !memcmp (trans, _HURD_SYMLINK, sizeof _HURD_SYMLINK))
+	    return ELOOP;
+	}
+    }
+  return 0;
+}
+
 error_t
 __hurd_file_name_lookup_retry (error_t (*use_init_port)
 				 (int which, error_t (*operate) (file_t)),
@@ -127,53 +173,7 @@ __hurd_file_name_lookup_retry (error_t (*use_init_port)
 	      && doretry == FS_RETRY_NORMAL)
 	    {
 	      if (flags & O_NOFOLLOW)
-		{
-		  /* In Linux, O_NOFOLLOW means to reject symlinks.  If we
-		     did an O_NOLINK lookup above and io_stat here to check
-		     for S_IFLNK only, a translator like firmlink could easily
-		     spoof this check by not showing S_IFLNK, but in fact
-		     redirecting the lookup to some other name
-		     (i.e. opening the very same holes a symlink would).
-
-		     Instead we do an O_NOTRANS lookup above, and stat the
-		     underlying node: if it has a translator set, and its
-		     owner is not root (st_uid 0) then we reject it.
-		     Since the motivation for this feature is security, and
-		     that security presumes we trust the containing
-		     directory, this check approximates the security of
-		     refusing symlinks while accepting mount points.
-		     Note that we actually permit something Linux doesn't:
-		     we follow root-owned symlinks; if that is deemed
-		     undesirable, we can add a final check for that
-		     one exception to our general translator-based rule.  */
-		  struct stat64 st;
-		  err = __io_stat (*result, &st);
-		  if (!err)
-		    {
-		      if (flags & O_DIRECTORY && !S_ISDIR (st.st_mode))
-			err = ENOTDIR;
-		      if (S_ISLNK (st.st_mode))
-			err = ELOOP;
-		      else if (st.st_mode & (S_IPTRANS|S_IATRANS))
-			{
-			  if (st.st_uid != 0)
-			    err = ELOOP;
-			  else if (st.st_mode & S_IPTRANS)
-			    {
-			      char buf[1024];
-			      char *trans = buf;
-			      mach_msg_type_number_t translen = sizeof buf;
-			      err = __file_get_translator (*result,
-							   &trans, &translen);
-			      if (!err
-				  && translen > sizeof _HURD_SYMLINK
-				  && !memcmp (trans,
-					      _HURD_SYMLINK, sizeof _HURD_SYMLINK))
-				err = ELOOP;
-			    }
-			}
-		    }
-		}
+		err = __hurd_file_name_lookup_nofollow_check (*result, flags);
 
 	      /* We got a successful translation.  Now apply any open-time
 		 action flags we were passed.  */

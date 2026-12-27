@@ -977,15 +977,15 @@ weak_alias (_hurdsig_preemptors, _hurdsig_preempters)
 #define STOPSIGS (__sigmask (SIGTTIN) | __sigmask (SIGTTOU) \
 		  | __sigmask (SIGSTOP) | __sigmask (SIGTSTP))
 
-/* Actual delivery of a single signal.  Called with SS unlocked.  When
-   the signal is delivered, return SS, locked (or, if SS was originally
-   _hurd_global_sigstate, the sigstate of the actual thread the signal
-   was delivered to).  If the signal is being traced, return NULL with
-   SS unlocked.   */
+/* Actual delivery of a single signal.  Called with SS unlocked, or locked
+   if LOCKED.  When the signal is delivered, return SS, locked (or, if SS was
+   originally _hurd_global_sigstate, the sigstate of the actual thread the
+   signal was delivered to).  If the signal is being traced, return NULL with
+   SS unlocked.  */
 static struct hurd_sigstate *
 post_signal (struct hurd_sigstate *ss,
 	     int signo, struct hurd_signal_detail *detail,
-	     int untraced, void (*reply) (void))
+	     int untraced, int locked, void (*reply) (void))
 {
   struct machine_thread_all_state thread_state;
   enum { stop, ignore, core, term, handle } act;
@@ -1088,7 +1088,8 @@ post_signal (struct hurd_sigstate *ss,
 
   thread_state.set = 0;		/* We know nothing.  */
 
-  _hurd_sigstate_lock (ss);
+  if (! locked)
+    _hurd_sigstate_lock (ss);
 
   /* Global signal: find a thread ready to accept it now (matters
      for untraced signals; the pending mask would de-untrace them).
@@ -1652,10 +1653,10 @@ post_pending (struct hurd_sigstate *ss, sigset_t pending, void (*reply) (void))
     if (__sigismember (&pending, signo))
       {
 	detail = sigstate_clear_pending (ss, signo);
-	_hurd_sigstate_unlock (ss);
 
-	/* Will reacquire the lock, except if the signal is traced.  */
-	if (! post_signal (ss, signo, &detail, 0, reply))
+	/* Keep SS locked: its thread may be exiting, and frees SS as soon as
+	   it gets the lock.  It is unlocked if the signal is traced.  */
+	if (! post_signal (ss, signo, &detail, 0, 1, reply))
 	  return 0;
       }
 
@@ -1734,7 +1735,7 @@ _hurd_internal_post_signal (struct hurd_sigstate *ss,
       && _hurdsig_global_lock_depth == 0)
     reply ();
 
-  ss = post_signal (ss, signo, detail, untraced, reply);
+  ss = post_signal (ss, signo, detail, untraced, 0, reply);
   if (! ss)
     return;
 

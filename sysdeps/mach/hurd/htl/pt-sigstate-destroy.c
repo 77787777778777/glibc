@@ -24,6 +24,24 @@
 void
 __pthread_sigstate_destroy (struct __pthread *thread)
 {
+  if (thread == _pthread_self ())
+    {
+      struct hurd_sigstate *ss = _hurd_self_sigstate ();
+
+      /* Get no more signals, not even SIGSTOP.  The signal thread takes
+	 SS->lock when it finds SS among the others, and holds it until it has
+	 delivered the signal to us, so when we have the lock it is not about to
+	 interrupt or resume us.  With all signals blocked it leaves us alone
+	 afterwards.  If we hold the lock already, _hurd_sigstate_delete sorts
+	 it out.  */
+      if (ss->debug_owner != thread->kernel_thread)
+	{
+	  __spin_lock (&ss->lock);
+	  __sigfillset (&ss->blocked);
+	  __spin_unlock (&ss->lock);
+	}
+    }
+
   _hurd_sigstate_delete (thread->kernel_thread);
 }
 libc_hidden_def (__pthread_sigstate_destroy)

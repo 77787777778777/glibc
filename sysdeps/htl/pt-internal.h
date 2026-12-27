@@ -130,6 +130,13 @@ struct __pthread
      (__thread_gscope_wait) at the offset it was built with, and it may be
      of another build than libc.  */
   void *robust_head;
+
+  /* A thread which sends this one a signal holds the lock until the signal is
+     pending, and this one holds it to set EXITING.  Both defer their own
+     signals meanwhile.  */
+  int exit_lock;
+  bool exiting;			/* It is about to give up its signal state, so
+				   there is nobody to send a signal to.  */
 };
 
 /* Enqueue an element THREAD on the queue *HEAD.  */

@@ -22,5 +22,14 @@ attribute_hidden
 const char *
 __current_locale_name (int category)
 {
+#ifdef __LIBC_NO_TLS
+  /* Early Hurd startup installs only a minimal static TCB, before full
+     TLS and per-thread locale state exist.  The locale TSD pointer is
+     still NULL then, so use the global locale name instead of
+     dereferencing it.  After full TLS init this check is constant
+     false.  */
+  if (__LIBC_NO_TLS ())
+    return _nl_global_locale.__names[category];
+#endif
   return _NL_CURRENT_LOCALE->__names[category];
 }

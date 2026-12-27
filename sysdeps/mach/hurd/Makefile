@@ -320,6 +320,11 @@ tests += tst-hurd-sched-yield
 $(objpfx)tst-hurd-sched-yield: $(common-objpfx)mach/libmachuser.so
 endif
 
+ifeq ($(subdir),misc)
+tests += tst-madvise
+$(objpfx)tst-madvise: $(shared-thread-library) $(objdir)/mach/libmachuser.so
+endif
+
 # For bug 30167
 # (select requests overflow)
 ifeq ($(subdir),htl)

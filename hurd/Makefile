@@ -21,6 +21,7 @@ include ../Makeconfig
 
 tests := test-sig-xstate \
 	test-sig-rpc-interrupted \
+	test-open-nofollow \
 	tst-userlink \
 	tst-userlink-size
 $(objpfx)tst-userlink: $(shared-thread-library) $(objdir)/mach/libmachuser.so

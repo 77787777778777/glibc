@@ -44,6 +44,10 @@ struct mutex _hurd_brk_lock;
 
 static vm_address_t brk_start;
 
+/* If this is not 0, another thread has got some of the pages between the break
+   and this address when the break was lowered.  None of them are ours.  */
+static vm_address_t lost_end;
+
 
 /* Set the end of the process's data space to INADDR.
    Return 0 if successful, -1 if not.  */
@@ -61,6 +65,17 @@ __brk (void *inaddr)
 weak_alias (__brk, brk)
 
 
+/* Allocate the pages from START to END, all of which must be free, with no
+   access allowed.  */
+static error_t
+reserve_data (vm_address_t start, vm_address_t end)
+{
+  return __vm_map (__mach_task_self (), &start, end - start,
+		   0, 0, MACH_PORT_NULL, 0, 0,
+		   0, VM_PROT_READ|VM_PROT_WRITE|VM_PROT_EXECUTE,
+		   VM_INHERIT_COPY);
+}
+
 int
 _hurd_set_brk (vm_address_t addr)
 {
@@ -73,16 +88,14 @@ _hurd_set_brk (vm_address_t addr)
     {
       if (pagend < pagebrk)
 	{
-	  /* XXX wish this were atomic... */
+	  vm_address_t end = lost_end ?: pagebrk;
+
 	  /* First deallocate the memory to release its backing space.  */
 	  __vm_deallocate (__mach_task_self (), pagend, pagebrk - pagend);
-	  /* Now reallocate it with no access allowed.  */
-	  err = __vm_map (__mach_task_self (),
-			  &pagend, pagebrk - pagend,
-			  0, 0, MACH_PORT_NULL, 0, 0,
-			  0, VM_PROT_READ|VM_PROT_WRITE|VM_PROT_EXECUTE,
-			  VM_INHERIT_COPY);
-	  /* XXX what if error? */
+	  /* Now reallocate it with no access allowed.  If another thread has
+	     got one of the pages in between, it keeps it, and the break cannot
+	     be raised until they are all free again.  */
+	  lost_end = reserve_data (pagend, end) ? end : 0;
 	}
       _hurd_brk = addr;
       return 0;
@@ -95,6 +108,13 @@ _hurd_set_brk (vm_address_t addr)
   if (addr - brk_start > rlimit)
     /* Need to increase the resource limit.  */
     return __hurd_fail (ENOMEM);
+
+  if (lost_end)
+    {
+      if (reserve_data (pagebrk, lost_end))
+	return __hurd_fail (ENOMEM);
+      lost_end = 0;
+    }
 
   if (pagend > _hurd_data_end)
     {

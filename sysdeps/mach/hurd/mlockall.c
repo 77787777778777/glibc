@@ -19,8 +19,10 @@
 #include <sys/types.h>
 #include <sys/mman.h>
 #include <errno.h>
+#include <atomic.h>
 #include <hurd.h>
 #include <mach/mach_host.h>
+#include <memory-locked.h>
 
 /* Cause all currently mapped pages of the process to be memory resident
    until unlocked by a call to the `munlockall', until the process exits,
@@ -36,6 +38,7 @@ mlockall (int flags)
   if (err)
     return __hurd_fail (err);
 
+  atomic_store_relaxed (&__hurd_memory_locked, true);
   err = __vm_wire_all (host, __mach_task_self (), flags);
   __mach_port_deallocate (__mach_task_self (), host);
   return err ? __hurd_fail (err) : 0;

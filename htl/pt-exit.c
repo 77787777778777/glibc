@@ -42,6 +42,10 @@ __pthread_exit (void *status)
      disabled.  */
   __pthread_setcancelstate (PTHREAD_CANCEL_DISABLE, &oldstate);
 
+  /* The state is restored below, for the exit status.  Do not let
+     __pthread_cancel make this thread exit once more then.  */
+  __pthread_setcanceltype (PTHREAD_CANCEL_DEFERRED, NULL);
+
   for (handlers = __pthread_get_cleanup_stack ();
        *handlers != NULL;
        *handlers = (*handlers)->__next)

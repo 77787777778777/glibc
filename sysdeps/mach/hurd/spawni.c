@@ -529,7 +529,8 @@ retry:
 	      NEW_TABLE (dtable_cells, newfd);				      \
 	      dtablesize = newfd + 1;					      \
 	    }								      \
-	  ((unsigned int)newfd < dtablesize ? 0 : EMFILE);		      \
+	  ((unsigned int)newfd < dtablesize				      \
+	   && newfd < _hurd_rlimits[RLIMIT_OFILE].rlim_cur ? 0 : EMFILE);    \
 	})
 #define NEW_TABLE(x, newfd) \
   do { __typeof (x) new_##x = __alloca ((newfd + 1) * sizeof (x[0]));	      \

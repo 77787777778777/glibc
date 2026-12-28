@@ -237,9 +237,10 @@ extern void _hurd_port2fd (struct hurd_fd *fd, io_t port, int flags);
 extern int _hurd_intern_fd (io_t port, int flags, int dealloc);
 
 /* Allocate a new file descriptor in the table and return it, locked.  The
-   new descriptor number will be no less than FIRST_FD.  If the table is
-   full, set errno to EMFILE and return NULL.  If FIRST_FD is negative or
-   bigger than the size of the table, set errno to EINVAL and return NULL.  */
+   new descriptor number will be no less than FIRST_FD and below the
+   RLIMIT_NOFILE limit.  If no such number is free, set errno to EMFILE and
+   return NULL.  If FIRST_FD is negative or not below the limit, set errno to
+   EINVAL and return NULL.  */
 
 extern struct hurd_fd *_hurd_alloc_fd (int *fd_ptr, int first_fd);
 

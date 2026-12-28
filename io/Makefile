@@ -195,6 +195,7 @@ tests := \
   tst-fcntl \
   tst-fcntl-lock \
   tst-fcntl-lock-lfs \
+  tst-fd-limit \
   tst-fstatat \
   tst-fts \
   tst-fts-bz22944 \

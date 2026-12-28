@@ -98,6 +98,7 @@ __if_nameindex (void)
     {
       mach_msg_type_number_t len = sizeof data;
       err = __pfinet_siocgifconf (server, -1, &ifc.ifc_buf, &len);
+      __mach_port_deallocate (__mach_task_self (), server);
       if (err == MACH_SEND_INVALID_DEST || err == MIG_SERVER_DIED)
 	{
 	  /* On the first use of the socket server during the operation,
@@ -106,6 +107,7 @@ __if_nameindex (void)
 	  if (server == MACH_PORT_NULL)
 	    goto out;
 	  err = __pfinet_siocgifconf (server, -1, &ifc.ifc_buf, &len);
+	  __mach_port_deallocate (__mach_task_self (), server);
 	}
       if (err)
 	goto out;

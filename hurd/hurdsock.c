@@ -27,10 +27,27 @@
 #include "hurdmalloc.h"		/* XXX */
 #include "set-hooks.h"
 
-static struct mutex lock;
+static struct mutex lock;	/* Held while a server is looked up, too.  */
 
 static file_t *servers;
 static int max_domain = -1;
+
+/* Called in the critical section of _hurd_setauth, after the directory
+   ports have been reauthenticated.  The lookup below holds LOCK through
+   insertion so that an old lookup cannot refill the cache afterwards.  */
+static void attribute_used_retain
+reauth_socket_servers (auth_t new_auth)
+{
+  __mutex_lock (&lock);
+  for (int i = 0; i <= max_domain; ++i)
+    if (servers[i] != MACH_PORT_NULL)
+      {
+	__mach_port_deallocate (__mach_task_self (), servers[i]);
+	servers[i] = MACH_PORT_NULL;
+      }
+  __mutex_unlock (&lock);
+}
+text_set_element (_hurd_reauth_hook, reauth_socket_servers);
 
 /* Return a port to the socket server for DOMAIN.
    Socket servers translate nodes in the directory _SERVERS_SOCKET
@@ -39,8 +56,7 @@ static int max_domain = -1;
    for example "/servers/socket/3".
 
    Socket servers are assumed not to change very often.
-   The library keeps all the server socket ports it has ever looked up,
-   and does not look them up in /servers/socket more than once.  */
+   Cache the ports until the process changes its authentication.  */
 
 socket_t
 _hurd_socket_server (int domain, int dead)
@@ -70,10 +86,13 @@ retry:
 	errno = save;
     }
 
-  if (dead && domain <= max_domain)
+  /* Keep a reference for the caller.  Even a signal handler can change
+     authentication between leaving the critical section and the RPC.  */
+  if (domain <= max_domain && servers[domain] != MACH_PORT_NULL
+      && (dead || __mach_port_mod_refs (__mach_task_self (), servers[domain],
+					MACH_PORT_RIGHT_SEND, 1)))
     {
-      /* The user says the port we returned earlier (now in SERVERS[DOMAIN])
-	 was dead.  Clear the cache and fetch a new one below.  */
+      /* The old port is dead or we cannot get another reference.  */
       __mach_port_deallocate (__mach_task_self (), servers[domain]);
       servers[domain] = MACH_PORT_NULL;
     }
@@ -88,7 +107,10 @@ retry:
       np -= sizeof (_SERVERS_SOCKET) - 1;
       memcpy (np, _SERVERS_SOCKET, sizeof (_SERVERS_SOCKET) - 1);
       server = __file_name_lookup (np, 0, 0);
-      if (domain <= max_domain)
+      /* The lookup gives the caller its right.  Take one for the cache.  */
+      if (domain <= max_domain && server != MACH_PORT_NULL
+	  && !__mach_port_mod_refs (__mach_task_self (), server,
+				    MACH_PORT_RIGHT_SEND, 1))
 	servers[domain] = server;
     }
   else
@@ -114,7 +136,24 @@ init (void)
 
   __mutex_init (&lock);
 
-  for (i = 0; i < max_domain; ++i)
+  for (i = 0; i <= max_domain; ++i)
     servers[i] = MACH_PORT_NULL;
 }
 SET_RELHOOK (_hurd_preinit_hook, init);
+
+/* If another thread was looking up a server when this task was made by fork,
+   nobody will release the lock here, and a change of authentication needs it.
+   That thread may have been changing the table, so begin a new one.  */
+static void attribute_used_retain
+fork_child_servers (void)
+{
+  if (__mutex_trylock (&lock))
+    __mutex_unlock (&lock);
+  else
+    {
+      __mutex_init (&lock);
+      servers = NULL;
+      max_domain = -1;
+    }
+}
+text_set_element (_hurd_fork_child_hook, fork_child_servers);

@@ -39,6 +39,7 @@ __ifreq (struct ifreq **ifreqs, int *num_ifs, int sockfd)
       char *data = NULL;
       mach_msg_type_number_t len = 0;
       error_t err = __pfinet_siocgifconf (server, -1, &data, &len);
+      __mach_port_deallocate (__mach_task_self (), server);
       if (err == MACH_SEND_INVALID_DEST || err == MIG_SERVER_DIED)
 	{
 	  /* On the first use of the socket server during the operation,
@@ -47,6 +48,7 @@ __ifreq (struct ifreq **ifreqs, int *num_ifs, int sockfd)
 	  if (server == MACH_PORT_NULL)
 	    goto out;
 	  err = __pfinet_siocgifconf (server, -1, (data_t *) ifreqs, &len);
+	  __mach_port_deallocate (__mach_task_self (), server);
 	}
       if (err)
 	goto out;

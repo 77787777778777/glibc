@@ -48,8 +48,11 @@ struct timer_node
   clockid_t clock;
   struct itimerspec value;
   struct timespec expirytime;
+  /* The clock EXPIRYTIME is measured by.  It is CLOCK for a timer armed with
+     TIMER_ABSTIME, and CLOCK_MONOTONIC for one armed for an interval, which
+     setting the clock must not move.  */
+  clockid_t expiry_clock;
   pthread_attr_t attr;
-  unsigned int abstime;
   unsigned int armed;
   enum {
     TIMER_FREE, TIMER_INUSE, TIMER_DELETED
@@ -184,6 +187,6 @@ extern int __timer_thread_start (struct thread_node *thread);
 extern struct thread_node *__timer_thread_find_matching (const pthread_attr_t *desired_attr, clockid_t);
 extern struct thread_node *__timer_thread_alloc (const pthread_attr_t *desired_attr, clockid_t);
 extern void __timer_thread_dealloc (struct thread_node *thread);
-extern int __timer_thread_queue_timer (struct thread_node *thread,
-				       struct timer_node *insert);
+extern void __timer_thread_queue_timer (struct thread_node *thread,
+					struct timer_node *insert);
 extern void __timer_thread_wakeup (struct thread_node *thread);

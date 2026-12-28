@@ -43,6 +43,7 @@ __socket (int domain, int type, int protocol)
     return -1;
 
   err = __socket_create (server, type, protocol, &sock);
+  __mach_port_deallocate (__mach_task_self (), server);
   if (err == MACH_SEND_INVALID_DEST || err == MIG_SERVER_DIED
       || err == MIG_BAD_ID || err == EOPNOTSUPP)
     {
@@ -52,6 +53,7 @@ __socket (int domain, int type, int protocol)
       if (server == MACH_PORT_NULL)
 	return -1;
       err = __socket_create (server, type, protocol, &sock);
+      __mach_port_deallocate (__mach_task_self (), server);
     }
 
   /* These errors all mean that the server node doesn't support the

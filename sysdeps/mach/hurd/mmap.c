@@ -19,8 +19,75 @@
 #include <sys/mman.h>
 #include <errno.h>
 #include <ldsodefs.h>
+#include <libc-pointer-arith.h>
+#include <atomic.h>
 #include <hurd.h>
 #include <hurd/fd.h>
+#include <memory-locked.h>
+
+bool __hurd_memory_locked;
+
+/* Put anonymous memory which was never used, with the protection PROT, in the
+   place of the LEN bytes at ADDR.  They stay allocated all the time, so no
+   other thread can get a piece of them.
+
+   This works only for memory which is itself private and anonymous.  When
+   there is anything else in the range, or a hole, return an error.  After an
+   error the range has to be mapped in another way.
+
+   vm_copy leaves locked memory locked, but a new mapping must not be, except
+   after mlockall with MCL_FUTURE.  So this is not for programs which lock
+   memory.  */
+
+static kern_return_t
+replace_anonymous (vm_address_t addr, vm_size_t len, vm_prot_t prot)
+{
+  const vm_address_t end = addr + len;
+  vm_address_t next = addr;
+  vm_address_t unused = 0;
+  kern_return_t err;
+
+  if (atomic_load_relaxed (&__hurd_memory_locked))
+    return KERN_NO_SPACE;
+
+  while (next < end)
+    {
+      vm_address_t region = next;
+      vm_size_t size;
+      vm_prot_t old_prot, max_prot;
+      vm_inherit_t inherit;
+      boolean_t shared;
+      mach_port_t object;
+      vm_offset_t offset;
+
+      err = __vm_region (__mach_task_self (), &region, &size, &old_prot,
+			 &max_prot, &inherit, &shared, &object, &offset);
+      if (err)
+	return err;
+      if (MACH_PORT_VALID (object))
+	__mach_port_deallocate (__mach_task_self (), object);
+      if (region > next || shared || inherit != VM_INHERIT_COPY
+	  || max_prot != VM_PROT_ALL || MACH_PORT_VALID (object))
+	return KERN_NO_SPACE;
+      next = region + size;
+    }
+
+  /* Nobody inherits the unused memory: with the same inheritance the kernel
+     would join it with the memory in front of it, which can be the range
+     itself, and then not see that the replaced pages are free.  */
+  err = __vm_map (__mach_task_self (), &unused, len, 0, TRUE, MACH_PORT_NULL,
+		  0, FALSE, VM_PROT_READ, VM_PROT_READ, VM_INHERIT_NONE);
+  if (err)
+    return err;
+  err = __vm_protect (__mach_task_self (), addr, len, FALSE,
+		      VM_PROT_READ | VM_PROT_WRITE);
+  if (! err)
+    err = __vm_copy (__mach_task_self (), unused, len, addr);
+  if (! err)
+    err = __vm_protect (__mach_task_self (), addr, len, FALSE, prot);
+  __vm_deallocate (__mach_task_self (), unused, len);
+  return err;
+}
 
 /* Map addresses starting near ADDR and extending for LEN bytes.  from
    OFFSET into the file FD describes according to PROT and FLAGS.  If ADDR
@@ -161,7 +228,10 @@ __mmap (void *addr, size_t len, int prot, int flags, int fd, off_t offset)
 	{
 	  if (flags & MAP_EXCL)
 	    err = EEXIST;
-	  else
+	  else if (memobj != MACH_PORT_NULL || ! copy
+		   || (err = replace_anonymous (mapaddr,
+						ALIGN_UP (len, __vm_page_size),
+						vmprot)))
 	    {
 	      /* The region is already allocated; deallocate it first.  */
 	      /* XXX this is not atomic as it is in unix! */

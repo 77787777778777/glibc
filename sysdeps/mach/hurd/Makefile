@@ -351,6 +351,11 @@ ifeq ($(subdir),posix)
 tests-unsupported += tst-spawn6
 endif
 
+ifeq ($(subdir),posix)
+tests += tst-mmap-fixed
+$(objpfx)tst-mmap-fixed: $(shared-thread-library) $(objdir)/mach/libmachuser.so
+endif
+
 # For bug 30342
 ifeq ($(subdir),io)
 tests-unsupported += test-lfs

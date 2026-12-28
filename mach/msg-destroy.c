@@ -102,8 +102,6 @@ __mach_msg_destroy (mach_msg_header_t *msg)
 
 	    /* Calculate length of data in bytes... */
 	    length = ((number * size) + 7) >> 3;
-	    /* ... and round up using uintptr_t alignment */
-	    length = ALIGN_UP (length, __alignof__ (uintptr_t));
 
 	    addr = is_inline ? saddr : * (vm_offset_t *) saddr;
 
@@ -122,8 +120,11 @@ __mach_msg_destroy (mach_msg_header_t *msg)
 	    }
 
 	    if (is_inline) {
-		saddr += length;
+		/* The next item is aligned.  */
+		saddr += ALIGN_UP (length, __alignof__ (uintptr_t));
 	    } else {
+		/* No more than LENGTH: the data may end where a page does,
+		   and the page after it is not part of the message.  */
 		mach_msg_destroy_memory(addr, length);
 		saddr += sizeof(vm_offset_t);
 	    }

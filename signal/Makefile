@@ -47,6 +47,7 @@ routines	:= signal raise killpg \
 		   sighold sigrelse sigignore sigset
 
 tests := \
+  tst-alarm-cancel \
   tst-minsigstksz-1 \
   tst-minsigstksz-2 \
   tst-minsigstksz-3 \

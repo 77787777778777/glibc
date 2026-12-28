@@ -20,6 +20,8 @@
 #include <hurd/interrupt.h>
 #include <assert.h>
 #include <thread_state.h>
+#include <lock-intern.h>	/* For `struct mutex'.  */
+#include "set-hooks.h"
 
 
 /* Run the victim's cancel hook, if any.  It is set by the hurd cond wait
@@ -36,25 +38,20 @@ hurd_thread_cancel_run_hook (struct hurd_sigstate *ss)
   __spin_unlock (&ss->lock);
 }
 
-error_t
-hurd_thread_cancel (thread_t thread)
+/* Held by the thread which cancels another one, as that is suspended
+   meanwhile.  Two threads which suspend each other would stay suspended, as
+   each was to resume the other.  */
+static struct mutex cancel_lock = MUTEX_INITIALIZER;
+data_set_element (_hurd_fork_locks, cancel_lock);
+
+/* Cancel THREAD, which is another thread than this one and has the signal
+   state SS.  CANCEL_LOCK is held.  */
+static error_t
+cancel_other_thread (thread_t thread, struct hurd_sigstate *ss)
 {
-  struct hurd_sigstate *ss = _hurd_thread_sigstate (thread);
   struct machine_thread_all_state state;
   int state_change;
   error_t err;
-
-  if (! ss)
-    return EINVAL;
-  if (ss == _hurd_self_sigstate ())
-    {
-      /* We are cancelling ourselves, so it is easy to succeed
-	 quickly.  Since this function is not a cancellation point, we
-	 just leave the flag set pending the next cancellation point
-	 (hurd_check_cancel or RPC) and return success.  */
-      ss->cancel = 1;
-      return 0;
-    }
 
   /* Never warp a thread inside a critical section: suspending
      and rewriting its RPC state mid-section resumes it with
@@ -139,6 +136,39 @@ hurd_thread_cancel (thread_t thread)
     }
 
   _hurd_critical_section_unlock (ss);
+  return err;
+}
+
+error_t
+hurd_thread_cancel (thread_t thread)
+{
+  struct hurd_sigstate *ss = _hurd_thread_sigstate (thread);
+  error_t err;
+  void *crit;
+
+  if (! ss)
+    return EINVAL;
+  if (ss == _hurd_self_sigstate ())
+    {
+      /* We are cancelling ourselves, so it is easy to succeed
+	 quickly.  Since this function is not a cancellation point, we
+	 just leave the flag set pending the next cancellation point
+	 (hurd_check_cancel or RPC) and return success.  */
+      ss->cancel = 1;
+      return 0;
+    }
+
+  /* No signal handler may run on this thread while it has CANCEL_LOCK, as the
+     handler could want it too.  Entering the critical section fails while
+     another thread cancels this one.  That is over once CANCEL_LOCK is ours,
+     so try again then.  */
+  crit = _hurd_critical_section_lock ();
+  __mutex_lock (&cancel_lock);
+  if (crit == NULL)
+    crit = _hurd_critical_section_lock ();
+  err = cancel_other_thread (thread, ss);
+  __mutex_unlock (&cancel_lock);
+  _hurd_critical_section_unlock (crit);
   return err;
 }
 

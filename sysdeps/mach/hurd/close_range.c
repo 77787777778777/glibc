@@ -49,6 +49,7 @@ __close_range (unsigned int first, unsigned int last,
         fd->flags |= FD_CLOEXEC;
       else
         {
+          _hurd_fd_forget_select (fd);
           _hurd_port_set (&fd->ctty, MACH_PORT_NULL);
           _hurd_port_locked_set (&fd->port, MACH_PORT_NULL);
         }

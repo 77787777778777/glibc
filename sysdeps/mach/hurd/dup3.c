@@ -158,6 +158,7 @@ __dup3 (int fd, int fd2, int flags)
 		  else
 		    /* dup clears FD_CLOEXEC.  */
 		    d2->flags = d_flags & ~FD_CLOEXEC;
+		  _hurd_fd_forget_select (d2);
 		  _hurd_port_set (&d2->ctty, ctty);
 		  _hurd_port_locked_set (&d2->port, port); /* Unlocks D2.  */
 		}

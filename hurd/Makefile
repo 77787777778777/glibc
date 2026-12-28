@@ -38,6 +38,8 @@ $(objpfx)tst-msg-destroy: $(objdir)/mach/libmachuser.so
 # Without the thread library on the command line, unlike the static tests in htl.
 tests += tst-static-threads
 tests-static += tst-static-threads
+tests += tst-nprocs
+$(objpfx)tst-nprocs: $(objdir)/mach/libmachuser.so
 
 headers = \
   $(interface-headers) \

@@ -288,6 +288,7 @@ extern void _hurd_proc_init (char **argv,
 
 /* Return the socket server for sockaddr domain DOMAIN.  If DEAD is
    nonzero, remove the old cached port and always do a fresh lookup.
+   The caller must deallocate the returned send right after use.
 
    It is assumed that a socket server will stay alive during a complex socket
    operation involving several RPCs.  But a socket server may die during

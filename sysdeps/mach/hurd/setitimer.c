@@ -360,9 +360,13 @@ fork_itimer (void)
      The itimer thread does not survive fork, so forget it and
      zero the timer state; a later setitimer in the child creates
      a fresh thread/port.  The itimer port right is inherited but
-     harmless: setitimer_locked reuses it for the new thread.  */
+     harmless: setitimer_locked reuses it for the new thread.
+
+     A thread which held the lock of the timer in getitimer when this task was
+     made is not here to release it.  */
 
   __mutex_lock (&_hurd_siglock);
+  __spin_lock_init (&_hurd_itimer_lock);
   __spin_lock (&_hurd_itimer_lock);
   _hurd_itimer_thread = MACH_PORT_NULL;
   _hurd_itimer_thread_suspended = 1;

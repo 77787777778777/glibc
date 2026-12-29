@@ -46,6 +46,7 @@ reset_threads (void)
   int i, n = GL (dl_pthread_num_threads);
 
   __pthread_total = 1;
+  __pthread_once_generation += 4;
 
   /* They may have been waiting for us to end, or sending us a signal.  */
   self->cancel_lock = (pthread_mutex_t) PTHREAD_MUTEX_INITIALIZER;
@@ -80,8 +81,7 @@ reset_threads (void)
     }
 
   /* We may hold this one ourselves, if a destructor has called fork.  */
-  if (__pthread_key_once.__run
-      && __pthread_mutex_trylock (&__pthread_key_lock) == 0)
+  if (__pthread_mutex_trylock (&__pthread_key_lock) == 0)
     __pthread_mutex_unlock (&__pthread_key_lock);
   else
     /* The next one who needs the lock initializes it.  */

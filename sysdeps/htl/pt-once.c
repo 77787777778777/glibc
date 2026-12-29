@@ -18,15 +18,26 @@
 
 #include <pthread.h>
 #include <atomic.h>
+#include <lowlevellock.h>
 
 #include <pt-internal.h>
 #include <shlib-compat.h>
+
+/* The member __run of a control is 0 if the routine has not run yet, ONCE_DONE
+   if it has, and ONCE_RUNS with the generation of the process while a thread
+   runs it.  A child of a fork has another generation than its parent.  So it
+   can tell that a thread of the parent has begun to run the routine, which
+   does not exist in the child, and that the routine has to run once more.  */
+enum { ONCE_DONE = 1, ONCE_RUNS = 2 };
+
+unsigned int __pthread_once_generation;
 
 static void
 clear_once_control (void *arg)
 {
   pthread_once_t *once_control = arg;
-  __pthread_spin_unlock (&once_control->__lock);
+  atomic_store_relaxed (&once_control->__run, 0);
+  lll_wake (once_control->__run, GSYNC_BROADCAST);
 }
 
 int
@@ -34,20 +45,28 @@ __pthread_once (pthread_once_t *once_control, void (*init_routine) (void))
 {
   ASSERT_TYPE_SIZE (pthread_once_t, __SIZEOF_PTHREAD_ONCE_T);
 
-  if (atomic_load_acquire (&once_control->__run) == 0)
+  int run = atomic_load_acquire (&once_control->__run);
+  while (run != ONCE_DONE)
     {
-      __pthread_spin_wait (&once_control->__lock);
+      int runs = __pthread_once_generation | ONCE_RUNS;
 
-      if (once_control->__run == 0)
+      if (run == runs)
+	{
+	  /* Another thread runs the routine.  */
+	  lll_wait (once_control->__run, run, LLL_PRIVATE);
+	  run = atomic_load_acquire (&once_control->__run);
+	}
+      else if (atomic_compare_exchange_weak_acquire (&once_control->__run,
+						     &run, runs))
 	{
 	  pthread_cleanup_push (clear_once_control, once_control);
 	  init_routine ();
 	  pthread_cleanup_pop (0);
 
-	  atomic_store_release (&once_control->__run, 1);
+	  atomic_store_release (&once_control->__run, ONCE_DONE);
+	  lll_wake (once_control->__run, GSYNC_BROADCAST);
+	  break;
 	}
-
-      __pthread_spin_unlock (&once_control->__lock);
     }
 
   return 0;

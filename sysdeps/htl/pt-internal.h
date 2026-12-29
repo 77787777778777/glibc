@@ -139,6 +139,9 @@ struct __pthread
 				   there is nobody to send a signal to.  */
 };
 
+/* Another multiple of 4 in each child of a fork, for pthread_once.  */
+extern unsigned int __pthread_once_generation attribute_hidden;
+
 /* Enqueue an element THREAD on the queue *HEAD.  */
 static inline void
 __pthread_enqueue (struct __pthread **head, struct __pthread *thread)

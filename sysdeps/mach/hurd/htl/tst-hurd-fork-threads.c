@@ -192,6 +192,50 @@ check_robust (void)
   TEST_COMPARE (pthread_mutex_unlock (mutex), 0);
 }
 
+static pthread_once_t control = PTHREAD_ONCE_INIT;
+static pthread_barrier_t inside;
+static int runs;
+
+static void
+never_ready (void)
+{
+  xpthread_barrier_wait (&inside);
+  while (1)
+    pause ();
+}
+
+static void
+ready (void)
+{
+  ++runs;
+}
+
+static void *
+run_once (void *arg)
+{
+  pthread_once (&control, never_ready);
+  return NULL;
+}
+
+/* The child must run a routine again which a thread of the parent was just
+   running.  */
+static void
+check_once (void)
+{
+  xpthread_barrier_init (&inside, NULL, 2);
+  xpthread_create (NULL, run_once, NULL);
+  xpthread_barrier_wait (&inside);
+
+  pid_t pid = xfork ();
+  if (pid == 0)
+    {
+      pthread_once (&control, ready);
+      pthread_once (&control, ready);
+      _exit (runs != 1);
+    }
+  TEST_VERIFY (ends (pid));
+}
+
 static int
 do_test (void)
 {
@@ -210,6 +254,8 @@ do_test (void)
       else
 	printf ("%s: all children end\n", cases[i].name);
     }
+
+  check_once ();
   return 0;
 }
 

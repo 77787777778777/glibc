@@ -22,6 +22,7 @@
 
 #include <mach.h>
 #include <mach/mig_support.h>
+#include <hurd/signal.h>
 
 #include <lowlevellock.h>
 #include <pt-internal.h>
@@ -31,14 +32,60 @@
 #include <register-atfork.h>
 #include <dso_handle.h>
 
+/* Structures of threads which have ended, see pt-alloc.c.  */
+extern struct __pthread *__pthread_free_threads;
+extern pthread_mutex_t __pthread_free_threads_lock;
+
+/* Of the threads of the parent, only the one which called fork and the signal
+   thread exist in the child.  Forget the others, and set the locks free which
+   they may have held.  */
 static void
-reset_pthread_total (void)
+reset_threads (void)
 {
-  /* Only current thread remains */
+  struct __pthread *self = _pthread_self ();
+  int i, n = GL (dl_pthread_num_threads);
+
   __pthread_total = 1;
 
-  /* A thread which has not come along may have been sending us a signal.  */
-  _pthread_self ()->exit_lock = LLL_LOCK_INITIALIZER;
+  /* They may have been waiting for us to end, or sending us a signal.  */
+  self->cancel_lock = (pthread_mutex_t) PTHREAD_MUTEX_INITIALIZER;
+  self->state_lock = (pthread_mutex_t) PTHREAD_MUTEX_INITIALIZER;
+  self->state_cond = (pthread_cond_t) PTHREAD_COND_INITIALIZER;
+  self->exit_lock = LLL_LOCK_INITIALIZER;
+
+  /* The parent still has the robust mutexes which we had locked there.  */
+  self->robust_head = NULL;
+
+  /* A thread which holds this lock may just have made the last entry, but not
+     have set it yet.  */
+  if (__mach_rwlock_trywrlock (GL (dl_pthread_threads_lock)) != 0
+      && GL (dl_pthread_threads)[n - 1] != self)
+    GL (dl_pthread_threads)[n - 1] = NULL;
+  for (i = 0; i < n; ++i)
+    {
+      struct __pthread *t = GL (dl_pthread_threads)[i];
+      if (t != NULL && t != self && t->kernel_thread != _hurd_msgport_thread)
+	GL (dl_pthread_threads)[i] = NULL;
+    }
+  __mach_rwlock_init (GL (dl_pthread_threads_lock));
+
+  if (__pthread_mutex_trylock (&__pthread_free_threads_lock) == 0)
+    __pthread_mutex_unlock (&__pthread_free_threads_lock);
+  else
+    {
+      /* The list may be half changed.  */
+      __pthread_free_threads_lock
+	= (pthread_mutex_t) PTHREAD_MUTEX_INITIALIZER;
+      __pthread_free_threads = NULL;
+    }
+
+  /* We may hold this one ourselves, if a destructor has called fork.  */
+  if (__pthread_key_once.__run
+      && __pthread_mutex_trylock (&__pthread_key_lock) == 0)
+    __pthread_mutex_unlock (&__pthread_key_lock);
+  else
+    /* The next one who needs the lock initializes it.  */
+    __pthread_key_once = (pthread_once_t) PTHREAD_ONCE_INIT;
 }
 
 /* This function is called from the Hurd-specific startup code.  It
@@ -125,7 +172,7 @@ _init_routine (void *stack)
      when we return from here) shouldn't be seen as a user thread.  */
   __pthread_total--;
 
-  __register_atfork (NULL, NULL, reset_pthread_total, __dso_handle);
+  __register_atfork (NULL, NULL, reset_threads, __dso_handle);
 
   /* Make MiG code thread aware.  */
   __mig_init (thread->stackaddr);

@@ -50,6 +50,11 @@ _hurdsig_longjmp_from_handler (void *data, jmp_buf env, int val)
       if (scp->sc_reply_port)
         __mach_port_mod_refs (__mach_task_self (), scp->sc_reply_port,
                               MACH_PORT_RIGHT_RECEIVE, -1);
+      /* The first of these calls replaces MACH_PORT_DEAD, as it does not get
+         its reply.  If there was none, do that here.  Otherwise the next call
+         of the thread would not get its reply.  */
+      if (THREAD_GETMEM (THREAD_SELF, reply_port) == MACH_PORT_DEAD)
+        THREAD_SETMEM (THREAD_SELF, reply_port, MACH_PORT_NULL);
     }
 
   __spin_lock (&ss->lock);

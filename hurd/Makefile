@@ -224,6 +224,8 @@ $(objpfx)tst-thread-cancel-mutual: $(shared-thread-library)
 tests += tst-fork-signal tst-create-signal
 $(objpfx)tst-fork-signal: $(shared-thread-library)
 $(objpfx)tst-create-signal: $(shared-thread-library)
+tests += tst-longjmp-port
+$(objpfx)tst-longjmp-port: $(shared-thread-library)
 tests += tst-exit-signal tst-exit-cancel
 $(objpfx)tst-exit-signal: $(shared-thread-library)
 $(objpfx)tst-exit-cancel: $(shared-thread-library)

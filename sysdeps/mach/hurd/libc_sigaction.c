@@ -74,8 +74,8 @@ __libc_sigaction (int sig, const struct sigaction *act,
       /* Inform the proc server whether or not it should send us SIGCHLD for
 	 stopped children.  We do this in a critical section so that no
 	 SIGCHLD can arrive in the middle and be of indeterminate status.  */
-      __USEPORT (PROC,
-		 __proc_mod_stopchild (port, !(a.sa_flags & SA_NOCLDSTOP)));
+      __USEPORT_PROC (__proc_mod_stopchild (port,
+					    !(a.sa_flags & SA_NOCLDSTOP)));
 
       _hurd_sigstate_lock (ss);
       pending = _hurd_sigstate_pending (ss) & ~ss->blocked;

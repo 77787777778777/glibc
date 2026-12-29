@@ -43,9 +43,9 @@ __getpriority (enum __priority_which which, id_t who)
 	  char *tw = 0;
 	  mach_msg_type_number_t twsz = 0;
 	  int flags = PI_FETCH_TASKINFO;
-	  onerr = __USEPORT (PROC, __proc_getprocinfo (port, pid, &flags,
-						       &pi, &pisize,
-						       &tw, &twsz));
+	  onerr = __USEPORT_PROC (__proc_getprocinfo (port, pid, &flags,
+						      &pi, &pisize,
+						      &tw, &twsz));
 	  if (twsz)
 	    __vm_deallocate (__mach_task_self (), (vm_address_t) tw, twsz);
 	  if (pi != oldpi && oldpi != pibuf)

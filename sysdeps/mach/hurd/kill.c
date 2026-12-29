@@ -35,8 +35,6 @@ __kill (pid_t pid, int sig)
 {
   int delivered = 0;		/* Set when we deliver any signal.  */
   error_t err;
-  mach_port_t proc;
-  struct hurd_userlink ulink;
 
   if (pid == __getpid () && _hurd_msgport == MACH_PORT_NULL)
     {
@@ -60,7 +58,7 @@ __kill (pid_t pid, int sig)
 	do
 	  {
 	    task_t refport;
-	    err = __proc_pid2task (proc, pid, &refport);
+	    err = __USEPORT_PROC (__proc_pid2task (port, pid, &refport));
 	    /* Ignore zombies.  */
 	    if (!err && refport != MACH_PORT_NULL)
 	      {
@@ -113,11 +111,11 @@ __kill (pid_t pid, int sig)
 		  return EPERM;
 		}
 	    }
-	  err = HURD_MSGPORT_RPC (__proc_getmsgport (proc, pid, &msgport),
-				  (taskerr = __proc_pid2task (proc, pid,
-							      &refport))
-				  ? __proc_getsidport (proc, &refport) : 0, 1,
-				  kill_port (msgport, refport));
+	  err = HURD_MSGPORT_RPC
+	    (__USEPORT_PROC (__proc_getmsgport (port, pid, &msgport)),
+	     (taskerr = __USEPORT_PROC (__proc_pid2task (port, pid, &refport)))
+	     ? __USEPORT_PROC (__proc_getsidport (port, &refport)) : 0, 1,
+	     kill_port (msgport, refport));
 	}
       if (! err)
 	delivered = 1;
@@ -133,7 +131,7 @@ __kill (pid_t pid, int sig)
       mach_port_t pport;
       boolean_t important = 0;
 
-      if (__proc_pid2proc (proc, pid, &pport) == 0)
+      if (__USEPORT_PROC (__proc_pid2proc (port, pid, &pport)) == 0)
 	{
 	  if (__proc_is_important (pport, &important) != 0)
 	    important = 0;
@@ -141,8 +139,6 @@ __kill (pid_t pid, int sig)
 	}
       return important != 0;
     }
-
-  proc = _hurd_port_get (&_hurd_ports[INIT_PORT_PROC], &ulink);
 
   if (pid <= 0)
     {
@@ -156,9 +152,9 @@ __kill (pid_t pid, int sig)
       mach_msg_type_number_t i, npids = sizeof (pidbuf) / sizeof (pidbuf[0]);
 
       if (pid == -1)
-	err = __proc_getallpids (proc, &pids, &npids);
+	err = __USEPORT_PROC (__proc_getallpids (port, &pids, &npids));
       else
-	err = __proc_getpgrppids (proc, -pid, &pids, &npids);
+	err = __USEPORT_PROC (__proc_getpgrppids (port, -pid, &pids, &npids));
       if (!err)
 	{
 	  error_t first_eperm = 0;
@@ -187,8 +183,6 @@ __kill (pid_t pid, int sig)
     }
   else
     kill_pid (pid);
-
-  _hurd_port_free (&_hurd_ports[INIT_PORT_PROC], &ulink, proc);
 
   /* If we delivered no signals, but ERR is clear, this must mean that
      every kill_pid call failed with ESRCH, meaning all the processes in

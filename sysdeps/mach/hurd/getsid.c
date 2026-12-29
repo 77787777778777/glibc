@@ -30,7 +30,7 @@ getsid (pid_t pid)
   if (pid == 0)
     pid = _hurd_pid;
 
-  err = __USEPORT (PROC, __proc_getsid (port, pid, &sid));
+  err = __USEPORT_PROC (__proc_getsid (port, pid, &sid));
   if (err)
     return (pid_t) __hurd_fail (err);
   return sid;

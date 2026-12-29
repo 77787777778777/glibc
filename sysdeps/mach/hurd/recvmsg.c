@@ -122,9 +122,9 @@ check_auth (mach_port_t rendezvous,
   */
   /* Get procinfo to check the owner.  Maybe he faked the pid, but at least we
      check the owner.  */
-  err = __USEPORT (PROC, __proc_getprocinfo (port, pid, &flags,
-					     (procinfo_t *)&pi,
-					     &pi_size, &tw, &tw_size));
+  err = __USEPORT_PROC (__proc_getprocinfo (port, pid, &flags,
+					    (procinfo_t *)&pi,
+					    &pi_size, &tw, &tw_size));
   if (err)
     goto out;
 

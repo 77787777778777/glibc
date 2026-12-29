@@ -28,7 +28,7 @@ getlogin (void)
   static string_t login;
   error_t err;
 
-  if (err = __USEPORT (PROC, __proc_getlogin (port, login)))
+  if (err = __USEPORT_PROC (__proc_getlogin (port, login)))
     return __hurd_fail (err), NULL;
 
   return login;

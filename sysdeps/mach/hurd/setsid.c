@@ -39,7 +39,7 @@ retry:
   stamp = _hurd_pids_changed_stamp; /* Atomic fetch.  */
 
   /* Tell the proc server we want to start a new session.  */
-  err = __USEPORT (PROC, __proc_setsid (port));
+  err = __USEPORT_PROC (__proc_setsid (port));
   if (err)
     __mutex_unlock (&_hurd_dtable_lock);
   else

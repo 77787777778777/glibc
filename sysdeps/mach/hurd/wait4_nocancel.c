@@ -31,9 +31,9 @@ __wait4_nocancel (pid_t pid, int *stat_loc, int options, struct rusage *usage)
   int sigcode;
   int dummy;
 
-  err = __USEPORT (PROC, __proc_wait (port, pid, options,
-				      stat_loc ?: &dummy, &sigcode,
-				      usage ?: &ignored, &dead));
+  err = __USEPORT_PROC (__proc_wait (port, pid, options,
+				     stat_loc ?: &dummy, &sigcode,
+				     usage ?: &ignored, &dead));
   switch (err)
     {
     case 0:			/* Got a child.  */

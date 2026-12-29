@@ -33,9 +33,9 @@ __wait4 (pid_t pid, int *stat_loc, int options, struct rusage *usage)
   int cancel_oldtype;
 
   cancel_oldtype = LIBC_CANCEL_ASYNC();
-  err = __USEPORT_CANCEL (PROC, __proc_wait (port, pid, options,
-					     stat_loc ?: &dummy, &sigcode,
-					     usage ?: &ignored, &dead));
+  err = __USEPORT_PROC_CANCEL (__proc_wait (port, pid, options,
+					    stat_loc ?: &dummy, &sigcode,
+					    usage ?: &ignored, &dead));
   LIBC_CANCEL_RESET (cancel_oldtype);
   switch (err)
     {

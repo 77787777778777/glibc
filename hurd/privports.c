@@ -35,9 +35,9 @@ __get_privileged_ports (mach_port_t *host_priv_ptr,
       if (_hurd_ports)
 	/* We have gotten some initial ports, so perhaps
 	   we have a proc server to talk to.  */
-	err = __USEPORT (PROC, __proc_getprivports (port,
-						    &_hurd_host_priv,
-						    &_hurd_device_master));
+	err = __USEPORT_PROC (__proc_getprivports (port,
+						   &_hurd_host_priv,
+						   &_hurd_device_master));
       else
 	return MACH_SEND_INVALID_DEST;
 

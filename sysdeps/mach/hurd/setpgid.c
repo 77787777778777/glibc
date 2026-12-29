@@ -32,7 +32,7 @@ __setpgid (pid_t pid, pid_t pgid)
 
   stamp = _hurd_pids_changed_stamp; /* Atomic fetch.  */
 
-  if (err = __USEPORT (PROC, __proc_setpgrp (port, pid, pgid)))
+  if (err = __USEPORT_PROC (__proc_setpgrp (port, pid, pgid)))
     return __hurd_fail (err);
 
   if (pid == 0 || pid == _hurd_pid)

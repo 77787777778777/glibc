@@ -25,7 +25,7 @@ __uname (struct utsname *uname)
 {
   error_t err;
 
-  if (err = __USEPORT (PROC, __proc_uname (port, uname)))
+  if (err = __USEPORT_PROC (__proc_uname (port, uname)))
     return __hurd_fail (err);
 
   /* Fill in the hostname, which the proc server doesn't know.  */

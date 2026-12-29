@@ -33,7 +33,7 @@ __setpriority (enum __priority_which which, id_t who, int prio)
   error_t setonepriority (pid_t pid, struct procinfo *pi)
     {
       task_t task;
-      error_t piderr = __USEPORT (PROC, __proc_pid2task (port, pid, &task));
+      error_t piderr = __USEPORT_PROC (__proc_pid2task (port, pid, &task));
       if (piderr == EPERM)
 	++nperm;
       if (piderr != ESRCH)

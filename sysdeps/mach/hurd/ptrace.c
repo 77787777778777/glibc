@@ -96,7 +96,7 @@ ptrace (enum __ptrace_request request, ... )
     case PTRACE_TRACEME:
       /* Make this process be traced.  */
       __sigfillset (&_hurdsig_traced);
-      __USEPORT (PROC, __proc_mark_traced (port));
+      __USEPORT_PROC (__proc_mark_traced (port));
       break;
 
     case PTRACE_CONT:
@@ -145,7 +145,7 @@ ptrace (enum __ptrace_request request, ... )
 	    if (! err)
 	      /* Tell the process to take the signal (or just resume if 0).  */
 	      err = HURD_MSGPORT_RPC
-		(__USEPORT (PROC, __proc_getmsgport (port, pid, &msgport)),
+		(__USEPORT_PROC (__proc_getmsgport (port, pid, &msgport)),
 		 0, 0, __msg_sig_post_untraced (msgport, data, 0, task));
 	  }
 	__mach_port_deallocate (__mach_task_self (), task);
@@ -177,7 +177,7 @@ ptrace (enum __ptrace_request request, ... )
 	task_t task = __pid2task (pid);
 	if (task == MACH_PORT_NULL)
 	  return -1;
-	err = __USEPORT (PROC, __proc_getmsgport (port, pid, &msgport));
+	err = __USEPORT_PROC (__proc_getmsgport (port, pid, &msgport));
 	if (! err)
 	  {
 	    err = __msg_set_init_int (msgport, task, INIT_TRACEMASK,

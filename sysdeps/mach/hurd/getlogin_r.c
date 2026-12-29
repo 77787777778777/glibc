@@ -30,7 +30,7 @@ __getlogin_r (char *name, size_t name_len)
   string_t login;
   error_t err;
 
-  if (err = __USEPORT (PROC, __proc_getlogin (port, login)))
+  if (err = __USEPORT_PROC (__proc_getlogin (port, login)))
     return __hurd_fail (err), err;
 
   size_t len = __strnlen (login, sizeof login - 1) + 1;

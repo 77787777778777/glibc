@@ -71,7 +71,7 @@ __times (struct tms *tms)
 
 #ifdef HAVE_HURD_PROC_GETCHILDREN_RUSAGE
   struct rusage child_rusage;
-  err = __USEPORT (PROC, __proc_getchildren_rusage (port, &child_rusage));
+  err = __USEPORT_PROC (__proc_getchildren_rusage (port, &child_rusage));
   if (err)
     return __hurd_fail (err);
 

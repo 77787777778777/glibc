@@ -34,7 +34,7 @@ __getpgid (pid_t pid)
       err = 0;
     }
   else
-    err = __USEPORT (PROC, __proc_getpgrp (port, pid, &pgrp));
+    err = __USEPORT_PROC (__proc_getpgrp (port, pid, &pgrp));
 
   return err ? __hurd_fail (err) : pgrp;
 }

@@ -92,7 +92,7 @@ _hurd_exec_paths (task_t task, file_t file,
       {
 	/* This is another task, so we need to ask the proc server
 	   for the right proc server port for it.  */
-	if (err = __USEPORT (PROC, __proc_task2proc (port, task, &ports[i])))
+	if (err = __USEPORT_PROC (__proc_task2proc (port, task, &ports[i])))
 	  {
 	    while (--i > 0)
 	      free_port (i);

@@ -1043,7 +1043,7 @@ post_signal (struct hurd_sigstate *ss,
       abort_all_rpcs (signo, &thread_state, 1);
       _hurd_sigstate_lock (ss);
       reply ();
-      __USEPORT (PROC, __proc_mark_stop (port, signo, detail->code));
+      __USEPORT_PROC (__proc_mark_stop (port, signo, detail->code));
       _hurd_stopped = 1;
     }
   /* Resume the process after a suspension.  */
@@ -1058,7 +1058,7 @@ post_signal (struct hurd_sigstate *ss,
 	return;
 
       /* Tell the proc server we are continuing.  */
-      __USEPORT (PROC, __proc_mark_cont (port));
+      __USEPORT_PROC (__proc_mark_cont (port));
       /* Fetch ports to all our threads and resume them.  */
       err = __task_threads (__mach_task_self (), &threads, &nthreads);
       assert_perror (err);
@@ -1334,8 +1334,8 @@ post_signal (struct hurd_sigstate *ss,
 	  /* We are already stopped, but receiving an untraced stop
 	     signal.  Instead of resuming and suspending again, just
 	     notify the proc server of the new stop signal.  */
-	  error_t err = __USEPORT (PROC, __proc_mark_stop
-				   (port, signo, detail->code));
+	  error_t err = __USEPORT_PROC (__proc_mark_stop
+					(port, signo, detail->code));
 	  assert_perror (err);
 	}
       else
@@ -1802,7 +1802,7 @@ signal_allowed (int signo, mach_port_t refport)
       {
 	/* A continue signal can be sent by anyone in the session.  */
 	mach_port_t sessport;
-	if (! __USEPORT (PROC, __proc_getsidport (port, &sessport)))
+	if (! __USEPORT_PROC (__proc_getsidport (port, &sessport)))
 	  {
 	    __mach_port_deallocate (__mach_task_self (), sessport);
 	    if (refport == sessport)

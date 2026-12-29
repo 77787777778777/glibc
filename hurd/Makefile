@@ -33,6 +33,7 @@ tests += tst-thread-names
 $(objpfx)tst-thread-names: $(shared-thread-library) $(objdir)/mach/libmachuser.so
 tests += tst-abort-sigthread
 $(objpfx)tst-abort-sigthread: $(shared-thread-library) $(objdir)/hurd/libhurduser.so
+tests += tst-peercred
 tests += tst-msg-destroy
 $(objpfx)tst-msg-destroy: $(objdir)/mach/libmachuser.so
 tests += tst-msg-destroy-memory

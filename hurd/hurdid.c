@@ -87,3 +87,16 @@ init_id (void)
   _hurd_id.gen.ngids = _hurd_id.aux.ngids = 0;
 }
 SET_RELHOOK (_hurd_preinit_hook, init_id);
+
+/* If another thread held the lock when this task was made by fork, nobody will
+   release it here, and that thread may have been changing the IDs.  Forget
+   them, _hurd_check_ids gets them again.  */
+static void attribute_used_retain
+fork_child_id (void)
+{
+  if (__mutex_trylock (&_hurd_id.lock))
+    __mutex_unlock (&_hurd_id.lock);
+  else
+    init_id ();
+}
+text_set_element (_hurd_fork_child_hook, fork_child_id);

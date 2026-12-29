@@ -111,6 +111,23 @@ _hurd_setauth (auth_t new)
   return 0;
 }
 
+/* fork waits until no other thread changes the user.  Otherwise the child
+   would keep some ports of the old one.  */
+static void attribute_used_retain
+fork_prepare_reauth (void)
+{
+  __mutex_lock (&reauth_lock);
+}
+text_set_element (_hurd_fork_prepare_hook, fork_prepare_reauth);
+
+static void attribute_used_retain
+fork_done_reauth (void)
+{
+  __mutex_unlock (&reauth_lock);
+}
+text_set_element (_hurd_fork_parent_hook, fork_done_reauth);
+text_set_element (_hurd_fork_child_hook, fork_done_reauth);
+
 int
 __setauth (auth_t new)
 {

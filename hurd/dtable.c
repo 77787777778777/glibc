@@ -184,6 +184,23 @@ fork_child_dtable (void)
   error_t err;
   int i;
 
+  /* No other thread is using the send rights in the child task.  None is
+     there either to unlock a cell which it had locked in the parent, when it
+     was just using, opening or closing the descriptor.  */
+  for (i = 0; i < _hurd_dtablesize; ++i)
+    {
+      struct hurd_fd *d = _hurd_dtable[i];
+      if (d == NULL)
+	continue;
+
+      d->port.users = d->ctty.users = NULL;
+      __spin_lock_init (&d->port.lock);
+      __spin_lock_init (&d->ctty.lock);
+
+      /* What the server has still to answer goes to the parent.  */
+      _hurd_fd_forget_select (d);
+    }
+
   err = 0;
 
   for (i = 0; !err && i < _hurd_dtablesize; ++i)
@@ -191,12 +208,6 @@ fork_child_dtable (void)
       struct hurd_fd *d = _hurd_dtable[i];
       if (d == NULL)
 	continue;
-
-      /* No other thread is using the send rights in the child task.  */
-      d->port.users = d->ctty.users = NULL;
-
-      /* What the server has still to answer goes to the parent.  */
-      _hurd_fd_forget_select (d);
 
       if (d->ctty.port != MACH_PORT_NULL)
 	{

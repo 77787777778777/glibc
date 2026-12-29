@@ -317,6 +317,7 @@ endif
 
 ifeq ($(subdir),htl)
 tests += tst-hurd-cond-stale-wakeup
+tests += tst-hurd-fork-threads
 tests += tst-hurd-sched-yield
 # It asks for thread priorities.
 $(objpfx)tst-hurd-sched-yield: $(common-objpfx)mach/libmachuser.so

@@ -20,6 +20,7 @@
 #include <hurd.h>
 #include <hurd/fd.h>
 #include <stdarg.h>
+#include <unistd.h>
 #include <sys/file.h>		/* XXX for LOCK_* */
 #ifdef NOCANCEL
 #include <not-cancel.h>
@@ -186,7 +187,9 @@ __libc_fcntl (int fd, int cmd, ...)
 	  .l_whence = fl->l_whence,
 	  .l_start = fl->l_start,
 	  .l_len = fl->l_len,
-	  .l_pid = fl->l_pid
+	  /* The server keeps the pid with the lock and gives it back in
+	     F_GETLK.  For a set the l_pid of the caller is not looked at.  */
+	  .l_pid = cmd == F_GETLK64 ? fl->l_pid : __getpid ()
 	};
 
 #ifndef NOCANCEL
@@ -249,6 +252,16 @@ __libc_fcntl (int fd, int cmd, ...)
     case F_SETLKW64:
       {
 	struct flock64 *fl = va_arg (ap, struct flock64 *);
+	struct flock64 fl64;
+
+	/* For a set the server keeps the pid of the caller with the lock;
+	   the caller's struct is left as it is.  */
+	if (cmd != F_GETLK64)
+	  {
+	    fl64 = *fl;
+	    fl64.l_pid = __getpid ();
+	    fl = &fl64;
+	  }
 
 #ifndef NOCANCEL
 	if (cmd == F_SETLKW64)

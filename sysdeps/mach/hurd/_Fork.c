@@ -667,6 +667,33 @@ retry:
       /* Run things that want to run in the child task to set up.  */
       RUN_HOOK (_hurd_fork_child_hook, ());
 
+      /* Take the signal thread's sigstate out of the old list and make
+	 its locks fresh.  The signal thread of the parent may have been
+	 inside a critical section or have held its lock when we were
+	 forked: a lock held then would never be given back here, and no
+	 signal would ever reach this child.  Then put it into the list
+	 and only then start the thread.  */
+      {
+	struct hurd_sigstate **psp = &oldstates;
+	while (*psp != NULL && (*psp)->thread != _hurd_msgport_thread)
+	  psp = &(*psp)->next;
+	if (*psp != NULL)
+	  {
+	    struct hurd_sigstate *sigss = *psp;
+	    *psp = sigss->next;
+	    sigss->next = NULL;
+	    __spin_lock_init (&sigss->critical_section_lock);
+	    __spin_lock_init (&sigss->lock);
+	    sigss->debug_owner = MACH_PORT_NULL;
+	    sigss->lock_global_held = 0;
+	    sigss->global_owner = MACH_PORT_NULL;
+	    /* If we have a second signal state structure then we
+	       must have been through here before--not good.  */
+	    assert (_hurd_sigstates->next == 0);
+	    _hurd_sigstates->next = sigss;
+	  }
+      }
+
       /* Set up proc server-assisted fault recovery for the signal thread.  */
       _hurdsig_fault_init ();
 
@@ -674,23 +701,12 @@ retry:
       if (!err)
 	err = __thread_resume (_hurd_msgport_thread);
 
-      /* Reclaim the signal thread's sigstate structure and free the
-	 other old sigstate structures.  */
+      /* Free the other old sigstate structures.  */
       while (oldstates != NULL)
 	{
 	  struct hurd_sigstate *next = oldstates->next;
 
-	  if (oldstates->thread == _hurd_msgport_thread)
-	    {
-	      /* If we have a second signal state structure then we
-		 must have been through here before--not good.  */
-	      assert (_hurd_sigstates->next == 0);
-	      _hurd_sigstates->next = oldstates;
-	      oldstates->next = 0;
-	    }
-	  else
-	    free (oldstates);
-
+	  free (oldstates);
 	  oldstates = next;
 	}
 

@@ -17,6 +17,7 @@
    <https://www.gnu.org/licenses/>.  */
 
 #include <assert.h>
+#include <atomic.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -190,9 +191,11 @@ retry:
      storage after we released the lock.  */
   old_threads = GL (dl_pthread_threads);
 
-  /* Replace the table with the new one.  */
-  __pthread_max_threads = new_max_threads;
+  /* Replace the table with the new one: the pointer first, the size
+     after.  A child of a fork in between reads a table which is at
+     least as large as the size it reads.  */
   GL (dl_pthread_threads) = threads;
+  atomic_store_release (&__pthread_max_threads, new_max_threads);
 
   /* And allocate ourselves one of the newly created slots.  */
   new->thread = 1 + GL (dl_pthread_num_threads)++;

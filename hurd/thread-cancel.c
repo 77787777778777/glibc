@@ -38,20 +38,23 @@ hurd_thread_cancel_run_hook (struct hurd_sigstate *ss)
   __spin_unlock (&ss->lock);
 }
 
-/* Held by the thread which cancels another one, as that is suspended
-   meanwhile.  Two threads which suspend each other would stay suspended, as
-   each was to resume the other.  */
+/* Held by the thread which cancels another one, while it suspends that and
+   sees what it is doing.  Two threads which suspend each other would stay
+   suspended, as each was to resume the other.  */
 static struct mutex cancel_lock = MUTEX_INITIALIZER;
 data_set_element (_hurd_fork_locks, cancel_lock);
 
 /* Cancel THREAD, which is another thread than this one and has the signal
-   state SS.  CANCEL_LOCK is held.  */
+   state SS.  CANCEL_LOCK is held.  If THREAD is in an interruptible RPC, set
+   *IN_RPC and leave the rest to interrupt_rpc: THREAD stays suspended then,
+   and its critical section locked.  */
 static error_t
-cancel_other_thread (thread_t thread, struct hurd_sigstate *ss)
+cancel_other_thread (thread_t thread, struct hurd_sigstate *ss, int *in_rpc)
 {
   struct machine_thread_all_state state;
-  int state_change;
   error_t err;
+
+  *in_rpc = 0;
 
   /* Never warp a thread inside a critical section: suspending
      and rewriting its RPC state mid-section resumes it with
@@ -119,23 +122,41 @@ cancel_other_thread (thread_t thread, struct hurd_sigstate *ss)
 	  }
       }
 
-      /* Interrupt any interruptible RPC now in progress.  */
-      state.set = 0;
-      _hurdsig_abort_rpcs (ss, 0, 0, &state, &state_change, NULL);
-      if (state_change)
-	err = __thread_set_state (thread, MACHINE_THREAD_STATE_FLAVOR,
-				  (natural_t *) &state.basic,
-				  MACHINE_THREAD_STATE_COUNT);
-
-      /* The code being cancelled has a special wakeup function.
-	 Calling this should make the thread wake up and check the
-	 cancellation flag. */
-      hurd_thread_cancel_run_hook (ss);
-
-      __thread_resume (thread);
+      *in_rpc = 1;
+      return 0;
     }
 
   _hurd_critical_section_unlock (ss);
+  return err;
+}
+
+/* Interrupt the RPC of THREAD, and let it go on.  CANCEL_LOCK is not held:
+   before the server answers, it can have to cancel a thread of its own, and
+   for that a server here may have to do the same.  Nobody suspends this thread
+   meanwhile, as it is in a critical section.  */
+static error_t
+interrupt_rpc (thread_t thread, struct hurd_sigstate *ss)
+{
+  struct machine_thread_all_state state;
+  int state_change;
+  error_t err = 0;
+
+  /* Interrupt any interruptible RPC now in progress.  */
+  state.set = 0;
+  _hurdsig_abort_rpcs (ss, 0, 0, &state, &state_change, NULL);
+  if (state_change)
+    err = __thread_set_state (thread, MACHINE_THREAD_STATE_FLAVOR,
+			      (natural_t *) &state.basic,
+			      MACHINE_THREAD_STATE_COUNT);
+
+  /* The code being cancelled has a special wakeup function.
+     Calling this should make the thread wake up and check the
+     cancellation flag. */
+  hurd_thread_cancel_run_hook (ss);
+
+  /* Unlock its critical section before it runs, so that it can enter one.  */
+  _hurd_critical_section_unlock (ss);
+  __thread_resume (thread);
   return err;
 }
 
@@ -145,6 +166,7 @@ hurd_thread_cancel (thread_t thread)
   struct hurd_sigstate *ss = _hurd_thread_sigstate (thread);
   error_t err;
   void *crit;
+  int in_rpc;
 
   if (! ss)
     return EINVAL;
@@ -166,8 +188,10 @@ hurd_thread_cancel (thread_t thread)
   __mutex_lock (&cancel_lock);
   if (crit == NULL)
     crit = _hurd_critical_section_lock ();
-  err = cancel_other_thread (thread, ss);
+  err = cancel_other_thread (thread, ss, &in_rpc);
   __mutex_unlock (&cancel_lock);
+  if (in_rpc)
+    err = interrupt_rpc (thread, ss);
   _hurd_critical_section_unlock (crit);
   return err;
 }

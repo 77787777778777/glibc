@@ -899,11 +899,29 @@ _hurdsig_abort_rpcs (struct hurd_sigstate *ss, int signo, int sigthread,
   return rcv_port;
 }
 
+/* Return how many milliseconds are left until END (CLOCK_MONOTONIC).  */
+
+static mach_msg_timeout_t
+time_left (const struct timespec *end)
+{
+  struct timespec now;
+  int64_t left;
+
+  if (__clock_gettime (CLOCK_MONOTONIC, &now) != 0)
+    return 0;
+
+  left = ((int64_t) (end->tv_sec - now.tv_sec) * 1000
+	  + (end->tv_nsec - now.tv_nsec) / 1000000);
+  return left > 0 ? left : 0;
+}
+
 
 /* Abort the RPCs being run by all threads but this one;
    all other threads should be suspended.  If LIVE is nonzero, those
    threads may run again, so they should be adjusted as necessary to be
-   happy when resumed.  STATE is clobbered as a scratch area; its initial
+   happy when resumed.  If it is zero, this process is about to die, and
+   this takes no longer than a second or two.
+   STATE is clobbered as a scratch area; its initial
    contents are ignored, and its contents on return are not useful.  */
 
 static void
@@ -916,6 +934,16 @@ abort_all_rpcs (int signo, struct machine_thread_all_state *state, int live)
   struct hurd_sigstate *ss;
   size_t nthreads;
   mach_port_t *reply_ports;
+  struct timespec end = { 0 };
+
+  if (! live)
+    {
+      /* Nobody needs the replies any more.  The servers get a moment to
+	 finish what they do for us, all of them together.  Some never
+	 answer, for example if the server is this process itself.  */
+      __clock_gettime (CLOCK_MONOTONIC, &end);
+      end.tv_sec += 1;
+    }
 
   /* First loop over the sigstates to count them.
      We need to know how big a vector we will need for REPLY_PORTS.  */
@@ -933,6 +961,10 @@ abort_all_rpcs (int signo, struct machine_thread_all_state *state, int live)
       {
 	int state_changed;
 	state->set = 0;		/* Reset scratch area.  */
+
+	if (! live)
+	  /* No other thread uses this any more.  */
+	  _hurdsig_interrupt_timeout = time_left (&end);
 
 	/* Abort any operation in progress with interrupt_operation.
 	   Record the reply port the thread is waiting on.
@@ -980,7 +1012,8 @@ abort_all_rpcs (int signo, struct machine_thread_all_state *state, int live)
 
 	    err = __mach_msg (head, MACH_RCV_MSG|MACH_RCV_TIMEOUT, 0,
 			      rcv_size, reply_ports[nthreads],
-			      _hurd_interrupted_rpc_timeout, MACH_PORT_NULL);
+			      live ? _hurd_interrupted_rpc_timeout
+			      : time_left (&end), MACH_PORT_NULL);
 	  }
 	else
 	  {
@@ -1452,12 +1485,9 @@ post_signal (struct hurd_sigstate *ss,
 	   The signal can now be considered delivered.  */
 	reply ();
       /* Abort all server operations now in progress.  Drop SS->lock
-	 first: abort_all_rpcs waits up to _hurd_interrupted_rpc_timeout
-	 (60s) per thread for replies that suspended threads cannot
-	 produce, and holding the receiver lock across that wait wedges
-	 every thread that touches this sigstate -- with ~50 threads
-	 the signal thread parks for most of an hour, indistinguishable
-	 from a dead process.  The lock protects nothing here: all
+	 first: abort_all_rpcs can wait up to a second for replies, and
+	 holding the receiver lock across that wait wedges every thread
+	 that touches this sigstate.  The lock protects nothing here: all
 	 other threads are stopped, we never unlock-and-return on this
 	 path, and _hurd_exit terminates the task. */
       _hurd_sigstate_unlock (ss);

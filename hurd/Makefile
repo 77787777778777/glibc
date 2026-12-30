@@ -37,6 +37,7 @@ tests += tst-msg-destroy
 $(objpfx)tst-msg-destroy: $(objdir)/mach/libmachuser.so
 tests += tst-msg-destroy-memory
 $(objpfx)tst-msg-destroy-memory: $(objdir)/mach/libmachuser.so
+tests += tst-lock-owner
 # Without the thread library on the command line, unlike the static tests in htl.
 tests += tst-static-threads
 tests-static += tst-static-threads

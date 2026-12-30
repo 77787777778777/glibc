@@ -53,6 +53,7 @@ tests := \
   tst-adjtime \
   tst-clock \
   tst-clock2 \
+  tst-clock_getres \
   tst-clock_gettime \
   tst-clock_nanosleep \
   tst-clock_settime \
@@ -93,6 +94,7 @@ tests-time64 := \
   tst-adjtime-time64 \
   tst-clock-time64 \
   tst-clock2-time64 \
+  tst-clock_getres-time64 \
   tst-clock_gettime-time64 \
   tst-clock_nanosleep-time64 \
   tst-clock_settime-time64 \
@@ -127,6 +129,8 @@ $(objpfx)tst-strftime2.out: $(gen-locales)
 $(objpfx)tst-strftime3.out: $(gen-locales)
 endif
 
+$(objpfx)tst-clock_getres: $(librt)
+$(objpfx)tst-clock_getres-time64: $(librt)
 $(objpfx)tst-clock_gettime: $(librt)
 $(objpfx)tst-clock_gettime-time64: $(librt)
 $(objpfx)tst-clock_nanosleep: $(librt)

@@ -171,6 +171,25 @@ _dl_sysdep_start (void **start_argptr,
 		  _dl_hurd_data->phdrsz / sizeof (ElfW(Phdr)),
 		  (ElfW(Addr) *) &_dl_hurd_data->user_entry, NULL);
 
+      /* The exec server put LD_ORIGIN_PATH into the environment if it
+	 started us by an absolute file name, so that the dynamic linker
+	 knows the directory of the program for $ORIGIN; rtld has read it
+	 into _dl_origin_path, which points into the string.  Neither the
+	 program nor the programs it starts have to see it: take the entry
+	 out of the environment.  The string stays where it is, only the
+	 pointer goes, and the code below moves the startup data to where
+	 the shortened list ends.  */
+      {
+	char **ep = _environ;
+	char **to = ep;
+
+	for (; *ep != NULL; ++ep)
+	  if (strncmp (*ep, "LD_ORIGIN_PATH=", 15) != 0)
+	    *to++ = *ep;
+	if (to != ep)
+	  *to = NULL;
+      }
+
       /* The call above might screw a few things up.
 
 	 P is the location after the terminating NULL of the list of

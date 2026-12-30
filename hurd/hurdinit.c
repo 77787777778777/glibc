@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <hurd.h>
+#include <hurd/exec-ints.h>
 #include <hurd/port.h>
 #include <ldsodefs.h>
 #include "set-hooks.h"
@@ -95,6 +96,9 @@ _hurd_init (int flags, char **argv,
 
   if (intarraysize > INIT_TRACEMASK)
     _hurdsig_traced = intarray[INIT_TRACEMASK];
+
+  /* The resource limits the parent passed on, if any.  */
+  _hurd_rlimits_from_ints (intarray, intarraysize);
 
   _hurd_intarray = intarray;
   _hurd_intarraysize = intarraysize;

@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <hurd.h>
+#include <hurd/exec-ints.h>
 #include <hurd/fd.h>
 #include <hurd/signal.h>
 #include <hurd/id.h>
@@ -57,7 +58,7 @@ _hurd_exec_paths (task_t task, file_t file,
   error_t err;
   char *args, *env;
   size_t argslen, envlen;
-  int ints[INIT_INT_MAX];
+  int ints[INIT_EXEC_INTS];
   mach_port_t ports[_hurd_nports];
   struct hurd_userlink ulink_ports[_hurd_nports];
   inline void free_port (unsigned int i)
@@ -124,6 +125,12 @@ _hurd_exec_paths (task_t task, file_t file,
       default:
 	ints[i] = 0;
       }
+
+  /* The ints between the standard ones and the resource limits are zero,
+     and the limits of this process follow there.  */
+  for (i = INIT_INT_MAX; i < INIT_RLIMITS; ++i)
+    ints[i] = 0;
+  _hurd_rlimits_to_ints (ints);
 
   ss = _hurd_self_sigstate ();
 
@@ -437,7 +444,7 @@ retry:
 			       dtable, MACH_MSG_TYPE_COPY_SEND, dtablesize,
 			       ports, MACH_MSG_TYPE_COPY_SEND,
 			       _hurd_nports,
-			       ints, INIT_INT_MAX,
+			       ints, INIT_EXEC_INTS,
 			       please_dealloc, pdp - please_dealloc,
 			       portnames, nportnames);
       /* Fall back for backwards compatibility.  This can just be removed
@@ -447,7 +454,7 @@ retry:
 			   args, argslen, env, envlen,
 			   dtable, MACH_MSG_TYPE_COPY_SEND, dtablesize,
 			   ports, MACH_MSG_TYPE_COPY_SEND, _hurd_nports,
-			   ints, INIT_INT_MAX,
+			   ints, INIT_EXEC_INTS,
 			   please_dealloc, pdp - please_dealloc,
 			   portnames, nportnames);
 

@@ -1,6 +1,7 @@
 /* A thread which waits for the reply of a server must be woken by
    hurd_thread_cancel, and the server told: the threads of a server often
-   wait like this for another server.
+   wait like this for another server.  Other threads must be able to cancel
+   while the server has not answered yet.
    Copyright (C) 2026 Free Software Foundation, Inc.
    This file is part of the GNU C Library.
 
@@ -38,6 +39,7 @@
 
 static mach_port_t server_port;
 static mach_port_t client_port;
+static mach_port_t other_port;
 static sem_t asked;
 static sem_t answered;
 static int interrupts;
@@ -87,6 +89,10 @@ server (void *arg)
       if (request.head.msgh_id == INTERRUPT_OPERATION)
 	{
 	  ++interrupts;
+	  /* The server can have to cancel one of its own threads before it
+	     answers.  */
+	  if (other_port != MACH_PORT_NULL)
+	    TEST_COMPARE (hurd_thread_cancel (other_port), 0);
 	  reply (&request.head, 0);
 	  reply (&read.head, EINTR);
 	}
@@ -113,10 +119,46 @@ client (void *arg)
   return NULL;
 }
 
+static void *
+other (void *arg)
+{
+  other_port = mach_thread_self ();
+  TEST_COMPARE (sem_post (&asked), 0);
+  while (1)
+    pause ();
+  return NULL;
+}
+
+static void
+wait_asked (void)
+{
+  while (sem_wait (&asked) != 0)
+    TEST_COMPARE (errno, EINTR);
+}
+
+/* Cancel a client which has been waiting for DELAY microseconds.  */
+static void
+cancel_client (int delay)
+{
+  int before = interrupts;
+  pthread_t thread = xpthread_create (NULL, client, NULL);
+
+  wait_asked ();
+  usleep (delay);
+  TEST_COMPARE (hurd_thread_cancel (client_port), 0);
+
+  struct timespec limit = xclock_now (CLOCK_REALTIME);
+  limit.tv_sec += 10;
+  if (sem_timedwait (&answered, &limit) != 0)
+    FAIL_EXIT1 ("cancelled after %d us, but still waiting: %m", delay);
+  xpthread_join (thread);
+  TEST_COMPARE (interrupts, before + 1);
+  TEST_COMPARE (mach_port_deallocate (mach_task_self (), client_port), 0);
+}
+
 static int
 do_test (void)
 {
-  /* How long the client has been waiting when it is cancelled.  */
   static const int delays[] = { 0, 100, 1000, 20000, 100000 };
 
   TEST_COMPARE (sem_init (&asked, 0, 0), 0);
@@ -129,21 +171,13 @@ do_test (void)
   xpthread_create (NULL, server, NULL);
 
   for (int i = 0; i < array_length (delays); ++i)
-    {
-      pthread_t thread = xpthread_create (NULL, client, NULL);
-      while (sem_wait (&asked) != 0)
-	TEST_COMPARE (errno, EINTR);
-      usleep (delays[i]);
-      TEST_COMPARE (hurd_thread_cancel (client_port), 0);
+    cancel_client (delays[i]);
 
-      struct timespec limit = xclock_now (CLOCK_REALTIME);
-      limit.tv_sec += 10;
-      if (sem_timedwait (&answered, &limit) != 0)
-	FAIL_EXIT1 ("cancelled after %d us, but still waiting: %m", delays[i]);
-      xpthread_join (thread);
-      TEST_COMPARE (interrupts, i + 1);
-      TEST_COMPARE (mach_port_deallocate (mach_task_self (), client_port), 0);
-    }
+  /* Now the server cancels another thread before it answers.  */
+  xpthread_create (NULL, other, NULL);
+  wait_asked ();
+  for (int i = 0; i < array_length (delays); ++i)
+    cancel_client (delays[i]);
   return 0;
 }
 

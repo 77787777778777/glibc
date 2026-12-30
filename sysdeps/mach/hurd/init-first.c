@@ -87,6 +87,20 @@ posixland_init (int argc, char **argv, char **envp)
 
 #ifndef SHARED
   _dl_non_dynamic_init ();
+
+  /* The exec server put LD_ORIGIN_PATH into the environment if this
+     program was started by an absolute file name, for the dynamic linker
+     which a static program does not have.  The program does not see it.  */
+  {
+    char **ep = __environ;
+    char **to = ep;
+
+    for (; *ep != NULL; ++ep)
+      if (strncmp (*ep, "LD_ORIGIN_PATH=", 15) != 0)
+	*to++ = *ep;
+    if (to != ep)
+      *to = NULL;
+  }
 #endif
   __init_misc (argc, argv, envp);
 }

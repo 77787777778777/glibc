@@ -926,6 +926,8 @@ abort_all_rpcs (int signo, struct machine_thread_all_state *state, int live)
 	mach_msg_size_t rcv_size;
 	error_t err;
 
+	/* STATE is still that of the last thread we looked at.  */
+	state->set = 0;
 	machine_get_basic_state (ss->thread, state);
 
 	if (MSG_EXAMINE (&state->basic, &head, &rcv_port, &rcv_size,

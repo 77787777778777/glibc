@@ -213,6 +213,9 @@ $(objpfx)tst-thread-cancel-hook: $(shared-thread-library)
 tests += tst-thread-cancel-rpc
 $(objpfx)tst-thread-cancel-rpc: $(shared-thread-library) \
   $(objdir)/hurd/libhurduser.so $(objdir)/mach/libmachuser.so
+tests += tst-interrupt-full
+$(objpfx)tst-interrupt-full: $(shared-thread-library) \
+  $(objdir)/hurd/libhurduser.so $(objdir)/mach/libmachuser.so
 tests += tst-thread-cancel-mutual
 $(objpfx)tst-thread-cancel-mutual: $(shared-thread-library)
 tests += tst-fork-signal tst-create-signal

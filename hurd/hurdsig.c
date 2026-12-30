@@ -25,7 +25,9 @@
 #include <mach.h>
 #include <mach/setup-thread.h>
 #include <mach/thread_switch.h>
+#include <mach/mig_errors.h>
 #include <mach/mig_support.h>
+#include <mach/notify.h>
 #include <mach/vm_param.h>
 
 #include <hurd.h>
@@ -585,7 +587,6 @@ _hurd_sigstate_actions (struct hurd_sigstate *ss)
 #include <thread_state.h>
 #include <hurd/msg_server.h>
 #include <hurd/msg_reply.h>	/* For __msg_sig_post_reply.  */
-#include <hurd/interrupt.h>
 #include <unistd.h>
 
 
@@ -718,6 +719,61 @@ interrupted_reply_port_location (thread_t thread,
 /* Timeout on interrupt_operation calls.  */
 mach_msg_timeout_t _hurdsig_interrupt_timeout = 1000;
 
+/* The number of interrupt_operation, from <hurd/interrupt.defs>.  */
+#define INTERRUPT_OPERATION 33000
+
+/* Ask the server behind PORT to interrupt what it does for us, like
+   __interrupt_operation does.  But that has no time limit for sending the
+   request.  If the server does not take messages any more and the queue of
+   PORT is full, it waits for ever, and no signal is handled in this process
+   any more.  Here TIMEOUT is for sending too.  */
+
+static error_t
+request_interrupt (mach_port_t port, mach_msg_timeout_t timeout)
+{
+  union
+  {
+    mach_msg_header_t head;
+    mig_reply_header_t reply;
+  } msg;
+  mach_port_t reply_port = __mig_get_reply_port ();
+  error_t err;
+
+  msg.head.msgh_bits = MACH_MSGH_BITS (MACH_MSG_TYPE_COPY_SEND,
+				       MACH_MSG_TYPE_MAKE_SEND_ONCE);
+  msg.head.msgh_remote_port = port;
+  msg.head.msgh_local_port = reply_port;
+  msg.head.msgh_seqno = 0;
+  msg.head.msgh_id = INTERRUPT_OPERATION;
+
+  err = __mach_msg (&msg.head,
+		    (MACH_SEND_MSG | MACH_SEND_TIMEOUT
+		     | MACH_RCV_MSG | MACH_RCV_TIMEOUT),
+		    sizeof msg.head, sizeof msg, reply_port, timeout,
+		    MACH_PORT_NULL);
+  if (err)
+    {
+      if (err == MACH_SEND_TIMED_OUT)
+	{
+	  /* The kernel has given us back the rights in the message.  */
+	  __mach_port_deallocate (__mach_task_self (),
+				  msg.head.msgh_remote_port);
+	  __mach_port_deallocate (__mach_task_self (),
+				  msg.head.msgh_local_port);
+	}
+      __mig_dealloc_reply_port (reply_port);
+      return err;
+    }
+  __mig_put_reply_port (reply_port);
+
+  if (msg.head.msgh_id == MACH_NOTIFY_SEND_ONCE)
+    return MIG_SERVER_DIED;
+  if (msg.head.msgh_id != INTERRUPT_OPERATION + 100
+      || msg.head.msgh_size != sizeof msg.reply)
+    return MIG_REPLY_MISMATCH;
+  return msg.reply.RetCode;
+}
+
 /* SS->thread is suspended.
 
    Abort any interruptible RPC operation the thread is doing.
@@ -795,8 +851,7 @@ _hurdsig_abort_rpcs (struct hurd_sigstate *ss, int signo, int sigthread,
       mach_port_t *reply = interrupted_reply_port_location (ss->thread,
                                                             state,
                                                             sigthread);
-      error_t err = __interrupt_operation (intr_port,
-                                           _hurdsig_interrupt_timeout);
+      error_t err = request_interrupt (intr_port, _hurdsig_interrupt_timeout);
 
       if (err)
         {

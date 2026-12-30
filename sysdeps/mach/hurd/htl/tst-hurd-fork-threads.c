@@ -18,18 +18,25 @@
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <gnu/lib-names.h>
 #include <pthread.h>
+#include <resolv.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <array_length.h>
 #include <support/check.h>
+#include <support/support.h>
+#include <support/temp_file.h>
 #include <support/xdlfcn.h>
 #include <support/xthread.h>
 #include <support/xtime.h>
@@ -96,6 +103,34 @@ end_first (void)
   pthread_exit (NULL);
 }
 
+static volatile sig_atomic_t signal_arrived;
+
+static void
+note_signal (int sig)
+{
+  signal_arrived = 1;
+}
+
+/* What the other threads do all the time: take a signal.  */
+static void
+take_signals (void)
+{
+  raise (SIGUSR1);
+}
+
+/* The signal thread of the parent may have been inside a critical section
+   when we were forked.  A signal must still reach this child.  */
+static void
+receive_signal (void)
+{
+  signal_arrived = 0;
+  if (raise (SIGUSR1) != 0)
+    _exit (1);
+  for (int i = 0; i < 2000 && !signal_arrived; i++)
+    usleep (1000);
+  _exit (!signal_arrived);
+}
+
 static const struct
 {
   const char *name;
@@ -107,6 +142,8 @@ static const struct
     { "new keys", new_key, new_key },
     { "a library, while others look up symbols", look_up, load },
     { "the end of the thread which others wait for", try_join, end_first },
+    { "signals, while other threads take signals", take_signals,
+      receive_signal },
   };
 
 static void *
@@ -236,9 +273,78 @@ check_once (void)
   TEST_VERIFY (ends (pid));
 }
 
-static int
-do_test (void)
+static void *
+read_host_conf (void *arg)
 {
+  /* This stays inside the one-time reading of /etc/host.conf: the file named
+     by RESOLV_HOST_CONF is a fifo and nobody writes into it.  */
+  /* res_init () takes the configuration of a preinitialized state directly
+     (has_preinit_values () in res_init.c) and does not go through
+     __resolv_conf_get_current (), which holds a lock while the
+     configuration is read; a fork in the middle of that would leave the
+     child with that lock held.  */
+  _res.retrans = 7;
+  res_init ();
+  return NULL;
+}
+
+/* A thread is inside the one-time read of the resolver's configuration while
+   the child is forked.  The child replaces the fifo by a plain file and must
+   get an answer from res_init (); it must not wait for the thread of the
+   parent, which it does not have.  */
+static void
+check_resolv_once (void)
+{
+  char *dir = support_create_temp_directory ("tst-fork-resolv");
+  char *path = xasprintf ("%s/host.conf", dir);
+  if (mkfifo (path, 0600) != 0)
+    FAIL_EXIT1 ("mkfifo %s: %m", path);
+  add_temp_file (path);
+  TEST_VERIFY_EXIT (setenv ("RESOLV_HOST_CONF", path, 1) == 0);
+
+  /* One thread goes in and stays there.  */
+  xpthread_create (NULL, read_host_conf, NULL);
+  usleep (100000);
+
+  pid_t pid = xfork ();
+  if (pid == 0)
+    {
+      if (unlink (path) != 0)
+	_exit (1);
+      int fd = open (path, O_CREAT | O_WRONLY, 0600);
+      if (fd < 0)
+	_exit (1);
+      close (fd);
+
+      _exit (res_init () != 0);
+    }
+  TEST_VERIFY (ends (pid));
+}
+
+static int
+do_test (int argc, char **argv)
+{
+  struct sigaction sa;
+  memset (&sa, 0, sizeof sa);
+  sa.sa_handler = note_signal;
+  sigemptyset (&sa.sa_mask);
+  TEST_VERIFY_EXIT (sigaction (SIGUSR1, &sa, NULL) == 0);
+
+  /* One case only, by its name: a case which leaves threads behind is run
+     alone; the others would find them.  */
+  if (argc > 1)
+    {
+      for (int i = 0; i < array_length (cases); ++i)
+	if (strcmp (cases[i].name, argv[1]) == 0)
+	  {
+	    if (! check_child (cases[i].others, cases[i].child))
+	      FAIL ("%s", cases[i].name);
+	    printf ("%s: all children end\n", cases[i].name);
+	    return 0;
+	  }
+      FAIL_EXIT1 ("no case named \"%s\"", argv[1]);
+    }
+
   check_robust ();
 
   for (int i = 0; i < array_length (cases); ++i)
@@ -256,8 +362,10 @@ do_test (void)
     }
 
   check_once ();
+  check_resolv_once ();
   return 0;
 }
 
 #define TIMEOUT 120
+#define TEST_FUNCTION_ARGV do_test
 #include <support/test-driver.c>

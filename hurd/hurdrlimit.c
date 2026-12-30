@@ -16,8 +16,10 @@
    License along with the GNU C Library; if not, see
    <https://www.gnu.org/licenses/>.  */
 
+#include <stdint.h>
 #include <hurd.h>
 #include <lock-intern.h>
+#include <hurd/exec-ints.h>
 #include <hurd/resource.h>
 #include "set-hooks.h"
 
@@ -29,6 +31,98 @@ struct rlimit _hurd_rlimits[RLIM_NLIMITS] = { { 0, }, };
    intentionally initialized to a bogus value to emphasize the point that
    mutex_init is still required below just in case of unexec.  */
 struct mutex _hurd_rlimit_lock = { SPIN_LOCK_INITIALIZER, };
+
+/* A limit as the exec int array carries it: two 32-bit halves of a 64-bit
+   value, with all bits set for RLIM_INFINITY.  */
+
+static uint64_t
+rlimit_to_u64 (rlim_t limit)
+{
+  if (limit == RLIM_INFINITY)
+    return UINT64_MAX;
+  return (uint64_t) limit;
+}
+
+/* The other way round: a value that does not fit rlim_t here, or all bits
+   set, is RLIM_INFINITY.  */
+static rlim_t
+u64_to_rlimit (uint64_t value)
+{
+  if (value == UINT64_MAX || value >= (uint64_t) RLIM_INFINITY)
+    return RLIM_INFINITY;
+  return (rlim_t) value;
+}
+
+/* Put the limits of this process into INTS, for the exec server to pass
+   them on to the new program; INIT_EXEC_INTS ints belong to INTS.  */
+void
+_hurd_rlimits_to_ints (int *ints)
+{
+  int i;
+
+  ints[INIT_RLIMITS] = RLIM_NLIMITS;
+  /* In a critical section, as getrlimit does: no signal handler of this
+     thread may ask for the lock while it is held here.  */
+  HURD_CRITICAL_BEGIN;
+  __mutex_lock (&_hurd_rlimit_lock);
+  for (i = 0; i < RLIM_NLIMITS; ++i)
+    {
+      uint64_t cur = rlimit_to_u64 (_hurd_rlimits[i].rlim_cur);
+      uint64_t max = rlimit_to_u64 (_hurd_rlimits[i].rlim_max);
+      int *p = &ints[INIT_RLIMITS + 1 + i * INIT_RLIMIT_INTS];
+
+      p[0] = (int) (cur & 0xffffffffu);
+      p[1] = (int) (cur >> 32);
+      p[2] = (int) (max & 0xffffffffu);
+      p[3] = (int) (max >> 32);
+    }
+  __mutex_unlock (&_hurd_rlimit_lock);
+  HURD_CRITICAL_END;
+}
+
+/* Take over the limits a parent passed in the int array of the exec server,
+   if there are any.  A program does not believe the array: a count of
+   limits which does not fit the array means none, and a soft limit above
+   the hard one is cut to it.  */
+void
+_hurd_rlimits_from_ints (const int *ints, size_t intarraysize)
+{
+  size_t i, count;
+
+  if (intarraysize <= INIT_RLIMITS)
+    return;
+
+  count = (unsigned int) ints[INIT_RLIMITS];
+  if (count == 0
+      || count > (intarraysize - INIT_RLIMITS - 1) / INIT_RLIMIT_INTS)
+    return;
+  if (count > RLIM_NLIMITS)
+    count = RLIM_NLIMITS;
+
+  __mutex_lock (&_hurd_rlimit_lock);
+  for (i = 0; i < count; ++i)
+    {
+      const int *p = &ints[INIT_RLIMITS + 1 + i * INIT_RLIMIT_INTS];
+      uint64_t cur = ((uint64_t) (unsigned int) p[0]
+		      | (uint64_t) (unsigned int) p[1] << 32);
+      uint64_t max = ((uint64_t) (unsigned int) p[2]
+		      | (uint64_t) (unsigned int) p[3] << 32);
+      rlim_t soft = u64_to_rlimit (cur);
+      rlim_t hard = u64_to_rlimit (max);
+
+      if (soft > hard)
+	soft = hard;
+#ifdef HAVE_MACH_VM_GET_SIZE_LIMIT
+      /* The kernel keeps this one with the task; init_rlimit read it from
+	 there.  */
+      if (i == RLIMIT_AS)
+	continue;
+#endif
+      _hurd_rlimits[i].rlim_cur = soft;
+      _hurd_rlimits[i].rlim_max = hard;
+    }
+  __mutex_unlock (&_hurd_rlimit_lock);
+}
 
 static void attribute_used_retain
 init_rlimit (void)

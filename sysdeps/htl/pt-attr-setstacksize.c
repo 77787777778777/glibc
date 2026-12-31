@@ -23,6 +23,10 @@
 int
 __pthread_attr_setstacksize (pthread_attr_t *attr, size_t stacksize)
 {
+  /* POSIX demands EINVAL for a size below PTHREAD_STACK_MIN.  */
+  if (stacksize < PTHREAD_STACK_MIN)
+    return EINVAL;
+
   attr->__stacksize = stacksize;
   return 0;
 }

@@ -55,6 +55,8 @@ __BEGIN_DECLS
 
 #include <bits/pthread.h>
 
+#include <bits/pthread_stack_min.h>
+
 /* Possible values for the process shared attribute.  */
 #define PTHREAD_PROCESS_PRIVATE __PTHREAD_PROCESS_PRIVATE
 #define PTHREAD_PROCESS_SHARED __PTHREAD_PROCESS_SHARED

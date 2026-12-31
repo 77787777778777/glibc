@@ -44,3 +44,6 @@
 
 /* Maximum value the semaphore can have.  */
 #define SEM_VALUE_MAX   (2147483647)
+
+/* Arrange for the definition of PTHREAD_STACK_MIN.  */
+#include <bits/pthread_stack_min.h>

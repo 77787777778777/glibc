@@ -53,7 +53,9 @@ __mmap (void *addr, size_t len, int prot, int flags, int fd, off_t offset)
   if (prot & PROT_READ)
     vmprot |= VM_PROT_READ;
   if (prot & PROT_WRITE)
-    vmprot |= VM_PROT_WRITE;
+    /* No page can be written but not read on x86, and the kernel does
+       not map it at all if it is asked for one.  */
+    vmprot |= VM_PROT_READ | VM_PROT_WRITE;
   if (prot & PROT_EXEC)
     vmprot |= VM_PROT_EXECUTE;
 
@@ -87,7 +89,19 @@ __mmap (void *addr, size_t len, int prot, int flags, int fd, off_t offset)
 	      err = ENODEV;	/* File descriptor doesn't support mmap.  */
 	    return (void *) (long int) __hurd_dfail (fd, err);
 	  }
-	switch (prot & (PROT_READ|PROT_WRITE))
+
+	/* The descriptor has to be open for reading, whatever PROT is.  */
+	if (robj == MACH_PORT_NULL)
+	  {
+	    if (MACH_PORT_VALID (wobj))
+	      __mach_port_deallocate (__mach_task_self (), wobj);
+	    return (void *) (long int) __hurd_fail (EACCES);
+	  }
+
+	int fprot = prot & (PROT_READ|PROT_WRITE);
+	if (prot & PROT_WRITE)
+	  fprot |= PROT_READ;
+	switch (fprot)
 	  {
 	  /* Although it apparently doesn't make sense to map a file with
 	     protection set to PROT_NONE, it is actually sometimes done.
@@ -103,14 +117,6 @@ __mmap (void *addr, size_t len, int prot, int flags, int fd, off_t offset)
 	    memobj = robj;
 	    if (MACH_PORT_VALID (wobj))
 	      __mach_port_deallocate (__mach_task_self (), wobj);
-	    break;
-	  case PROT_WRITE:
-            max_vmprot = VM_PROT_WRITE;
-            if (robj == wobj)
-              max_vmprot |= VM_PROT_READ|VM_PROT_EXECUTE;
-	    memobj = wobj;
-	    if (MACH_PORT_VALID (robj))
-	      __mach_port_deallocate (__mach_task_self (), robj);
 	    break;
 	  case PROT_READ|PROT_WRITE:
             max_vmprot = VM_PROT_ALL;
@@ -128,7 +134,9 @@ __mmap (void *addr, size_t len, int prot, int flags, int fd, off_t offset)
 	      memobj = robj;
 	    else
 	      {
-		__mach_port_deallocate (__mach_task_self (), wobj);
+		__mach_port_deallocate (__mach_task_self (), robj);
+		if (MACH_PORT_VALID (wobj))
+		  __mach_port_deallocate (__mach_task_self (), wobj);
 		return (void *) (long int) __hurd_fail (EACCES);
 	      }
 	    break;

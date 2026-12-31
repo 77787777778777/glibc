@@ -238,3 +238,9 @@ MIGFLAGS-faultexc = -prefix _hurdsig_fault_
 # We need this static dependency to get faultexc.h generated the first time.
 $(objpfx)hurdfault.o $(objpfx)hurdfault.d: \
 	$(objpfx)faultexc_server.h $(objpfx)faultexc_server.c
+
+# A handler's mask cannot block SIGKILL or SIGSTOP; the static program checks
+# the same without the thread library.
+tests += tst-signal-mask
+tests += tst-signal-mask-static
+tests-static += tst-signal-mask-static

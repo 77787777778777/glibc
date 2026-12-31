@@ -27,6 +27,7 @@ tests := test-sig-xstate \
 	tst-userlink-size
 $(objpfx)tst-socket-identity: $(shared-thread-library)
 tests += tst-sigaltstack-errors
+tests += tst-raise-sicode
 tests += tst-pthread-stacksize
 $(objpfx)tst-pthread-stacksize: $(shared-thread-library)
 $(objpfx)tst-userlink: $(shared-thread-library) $(objdir)/mach/libmachuser.so

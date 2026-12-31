@@ -66,7 +66,8 @@ __pthread_kill (pthread_t thread, int sig)
     return EINVAL;
 
   detail.exc = 0;
-  detail.code = sig;
+  /* A positive code says which fault has caused the signal.  */
+  detail.code = SI_USER;
   detail.error = 0;
 
   if (pthread == _pthread_self ())

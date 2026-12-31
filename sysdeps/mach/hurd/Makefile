@@ -347,3 +347,7 @@ endif
 ifeq ($(subdir),io)
 tests-unsupported += test-lfs
 endif
+
+ifeq ($(subdir),hurd)
+tests += tst-mlockall-flags
+endif

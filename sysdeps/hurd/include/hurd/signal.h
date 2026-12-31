@@ -19,6 +19,10 @@ extern void _hurd_siglock_lock_with (spin_lock_t *lock) attribute_hidden;
 extern error_t __sigthreadmask (struct hurd_sigstate *ss, int how,
 				const sigset_t *set, sigset_t *oset, int clear_pending);
 
+extern error_t _hurd_sig_post_one (mach_port_t msgport, int sig,
+				   natural_t sigcode, mach_port_t refport,
+				   mach_msg_timeout_t *limit) attribute_hidden;
+
 extern void (*_hurd_itimer_expired) (void) attribute_hidden;
 
 #if defined __USE_EXTERN_INLINES

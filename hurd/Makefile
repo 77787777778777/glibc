@@ -34,6 +34,8 @@ $(objpfx)tst-thread-names: $(shared-thread-library) $(objdir)/mach/libmachuser.s
 tests += tst-abort-sigthread
 $(objpfx)tst-abort-sigthread: $(shared-thread-library) $(objdir)/hurd/libhurduser.so
 tests += tst-msg-destroy
+tests += tst-kill-mute
+$(objpfx)tst-kill-mute: $(shared-thread-library) $(objdir)/mach/libmachuser.so $(objdir)/hurd/libhurduser.so
 $(objpfx)tst-msg-destroy: $(objdir)/mach/libmachuser.so
 tests += tst-msg-destroy-memory
 $(objpfx)tst-msg-destroy-memory: $(objdir)/mach/libmachuser.so

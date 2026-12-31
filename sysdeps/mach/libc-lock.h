@@ -189,29 +189,24 @@ __libc_cleanup_fct (struct __libc_cleanup_frame *framep)
 #define __libc_cleanup_push(fct, arg) __libc_cleanup_region_start (1, fct, arg)
 #define __libc_cleanup_pop(execute) __libc_cleanup_region_end (execute)
 
-/* Use mutexes as once control variables.  */
-
-struct __libc_once
-  {
-    __libc_lock_t lock;
-    int done;
-  };
-
+/* Use pthread_once for once control variables, as Linux does: a thread
+   which runs the routine holds no plain lock that a child of a fork would
+   wait for; the child runs the routine again instead.  */
 #define __libc_once_define(CLASS,NAME) \
-  CLASS struct __libc_once NAME = { _LIBC_LOCK_INITIALIZER, 0 }
+  CLASS pthread_once_t NAME = PTHREAD_ONCE_INIT
 
-/* Call handler iff the first call.  */
-#define __libc_once(ONCE_CONTROL, INIT_FUNCTION) \
-  do {									      \
-    __libc_lock_lock (ONCE_CONTROL.lock);				      \
-    if (!ONCE_CONTROL.done)						      \
-      (INIT_FUNCTION) ();						      \
-    ONCE_CONTROL.done = 1;						      \
-    __libc_lock_unlock (ONCE_CONTROL.lock);				      \
-  } while (0)
+/* Call handler iff the first call.  Use a local call in libc, but the
+   global pthread_once symbol elsewhere.  */
+#if IS_IN (libc)
+# define __libc_once(ONCE_CONTROL, INIT_FUNCTION) \
+  __pthread_once (&(ONCE_CONTROL), INIT_FUNCTION)
+#else
+# define __libc_once(ONCE_CONTROL, INIT_FUNCTION) \
+  pthread_once (&(ONCE_CONTROL), INIT_FUNCTION)
+#endif
 
 /* Get once control variable.  */
-#define __libc_once_get(ONCE_CONTROL)	((ONCE_CONTROL).done != 0)
+#define __libc_once_get(ONCE_CONTROL)	((ONCE_CONTROL).__run != 0)
 
 #ifdef _LIBC
 /* We need portable names for some functions.  E.g., when they are

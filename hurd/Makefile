@@ -246,6 +246,8 @@ tests += tst-fork-locks
 $(objpfx)tst-fork-locks: $(shared-thread-library)
 tests += tst-stop-threads
 $(objpfx)tst-stop-threads: $(shared-thread-library)
+tests += tst-fork-locks
+$(objpfx)tst-fork-locks: $(shared-thread-library)
 tests += tst-exit-signal tst-exit-cancel
 $(objpfx)tst-exit-signal: $(shared-thread-library)
 $(objpfx)tst-exit-cancel: $(shared-thread-library)

@@ -17,6 +17,7 @@
    <https://www.gnu.org/licenses/>.  */
 
 #include <pthread.h>
+#include <atomic.h>
 #include <stdlib.h>
 #include <assert.h>
 
@@ -81,32 +82,32 @@ do_search:
 
       /* Resize the array.  */
       {
-	void *t;
+	void (**t) (void *);
+	void (**old) (void *);
 	int newsize;
 
 	newsize = __pthread_key_size * 2;
 
-	if (__pthread_key_destructors == __pthread_static_key_destructors)
-	  {
-	    /* We were still using the static array.  Switch to dynamic.  */
-	    t = malloc (newsize * sizeof (*__pthread_key_destructors));
-
-	    if (t != NULL)
-	      memcpy (t, __pthread_key_destructors,
-		      __pthread_key_size * sizeof (*__pthread_key_destructors));
-	  }
-	else
-	  t = realloc (__pthread_key_destructors,
-		       newsize * sizeof (*__pthread_key_destructors));
-
+	/* A new array by malloc: realloc would give the old one up
+	   before the new pointer is in place, and a child of a fork in
+	   between would use a table which is gone.  */
+	t = malloc (newsize * sizeof (*__pthread_key_destructors));
 	if (t == NULL)
 	  {
 	    __pthread_mutex_unlock (&__pthread_key_lock);
 	    return ENOMEM;
 	  }
+	memcpy (t, __pthread_key_destructors,
+		__pthread_key_size * sizeof (*__pthread_key_destructors));
 
-	__pthread_key_size = newsize;
+	/* The pointer first, then the size, and only then free the old
+	   array: a child of a fork in between reads an array which is at
+	   least as large as the size it reads.  */
+	old = __pthread_key_destructors;
 	__pthread_key_destructors = t;
+	atomic_store_release (&__pthread_key_size, newsize);
+	if (old != __pthread_static_key_destructors)
+	  free (old);
       }
     }
 

@@ -53,6 +53,11 @@ __sem_timedwait_internal (sem_t *restrict sem,
   int err, ret = 0;
   int flags = isem->pshared ? GSYNC_SHARED : 0;
 
+  /* POSIX demands EINVAL for wrong nanoseconds if the call would block.
+     Refuse them always, as the implementation for Linux does.  */
+  if (timeout != NULL && !valid_nanoseconds (timeout->tv_nsec))
+    return __hurd_fail (EINVAL);
+
   __pthread_testcancel ();
 
   if (__sem_waitfast (isem, 0) == 0)

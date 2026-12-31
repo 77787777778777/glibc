@@ -78,6 +78,7 @@ tests := tst-shm tst-timer tst-timer2 \
 	 tst-shm-cancel \
 	 tst-mqueue10
 tests-internal := tst-timer-sigmask
+tests += tst-timer-expired-old
 
 tests-time64 := \
   tst-aio6-time64 \

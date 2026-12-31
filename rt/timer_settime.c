@@ -86,7 +86,10 @@ __timer_settime (timer_t timerid, int flags, const struct itimerspec *value,
 	      timer_addref (timer);
 	    }
 
-	  timespec_sub (&ovalue->it_value, &timer->expirytime, &now);
+	  if (timespec_compare (&now, &timer->expirytime) < 0)
+	    timespec_sub (&ovalue->it_value, &timer->expirytime, &now);
+	  else
+	    ovalue->it_value = (struct timespec) { 0, 0 };
 	}
       else
 	{

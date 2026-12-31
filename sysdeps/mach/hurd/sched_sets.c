@@ -37,7 +37,7 @@ __sched_setscheduler (pid_t pid, int policy, const struct sched_param *param)
       return __hurd_fail (ENOTSUP);
 
     default:
-      return EINVAL;
+      return __hurd_fail (EINVAL);
     }
   return 0;
 }

@@ -222,6 +222,11 @@ $(objpfx)tst-fork-signal: $(shared-thread-library)
 $(objpfx)tst-create-signal: $(shared-thread-library)
 tests += tst-longjmp-port
 $(objpfx)tst-longjmp-port: $(shared-thread-library)
+# A handler's mask cannot block SIGKILL or SIGSTOP; the static program checks
+# the same without the thread library.
+tests += tst-signal-mask
+tests += tst-signal-mask-static
+tests-static += tst-signal-mask-static
 tests += tst-stop-threads
 $(objpfx)tst-stop-threads: $(shared-thread-library)
 tests += tst-exit-signal tst-exit-cancel

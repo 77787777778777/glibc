@@ -19,12 +19,21 @@
 #include <sched.h>
 #include <sys/types.h>
 #include <hurd.h>
+#include <hurd/port.h>
 
 
 /* Retrieve scheduling algorithm for a particular purpose.  */
 int
 __sched_getscheduler (pid_t pid)
 {
+  if (pid != 0)
+    {
+      /* All processes have the same policy, but this one has to exist.  */
+      pid_t pgrp;
+      error_t err = __USEPORT (PROC, __proc_getpgrp (port, pid, &pgrp));
+      if (err)
+	return __hurd_fail (err);
+    }
   return SCHED_OTHER;
 }
 libc_hidden_def (__sched_getscheduler)

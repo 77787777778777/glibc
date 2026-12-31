@@ -253,6 +253,7 @@ tests += \
   tst-sem8 \
   tst-sem9 \
   tst-sem10 \
+  tst-sem-timedwait-nsec \
   tst-sem14 \
   tst-sem15 \
   tst-sem16 \

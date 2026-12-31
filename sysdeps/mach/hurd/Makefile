@@ -328,6 +328,10 @@ ifeq ($(subdir),htl)
 tests-unsupported += tst-pthread_cancel-select-loop
 endif
 
+ifeq ($(subdir),hurd)
+tests += tst-mmap-write-only
+endif
+
 # For bug 30168
 # (audit tests hang)
 ifeq ($(subdir),elf)

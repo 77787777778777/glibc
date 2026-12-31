@@ -16,6 +16,7 @@
    <https://www.gnu.org/licenses/>.  */
 
 #include <errno.h>
+#include <signal.h>
 #include <hurd.h>
 #include <hurd/signal.h>
 
@@ -26,6 +27,7 @@ __sigaltstack (const stack_t *argss, stack_t *oss)
 {
   struct hurd_sigstate *s;
   stack_t ss, old;
+  int err = 0;
 
   /* Fault before taking any locks.  */
   if (argss != NULL)
@@ -36,21 +38,48 @@ __sigaltstack (const stack_t *argss, stack_t *oss)
   s = _hurd_self_sigstate ();
   __spin_lock (&s->lock);
 
-  if (argss != NULL
-      && (ss.ss_flags & SS_DISABLE)
-      && (s->sigaltstack.ss_flags & SS_ONSTACK))
-    {
-      /* Can't disable a stack that is in use.  */
-      __spin_unlock (&s->lock);
-      return __hurd_fail (EINVAL);
-    }
-
   old = s->sigaltstack;
 
   if (argss != NULL)
-    s->sigaltstack = ss;
+    {
+      if (ss.ss_flags & SS_DISABLE)
+	{
+	  /* With SS_DISABLE, ss_sp and ss_size are ignored, and SS_ONSTACK
+	     must not be named along with it.  */
+	  if ((ss.ss_flags & ~SS_DISABLE) != 0)
+	    err = EINVAL;
+	  else if (old.ss_flags & SS_ONSTACK)
+	    /* The stack in use cannot be disabled.  */
+	    err = EPERM;
+	  else
+	    {
+	      ss.ss_flags = SS_DISABLE;
+	      ss.ss_sp = NULL;
+	      ss.ss_size = 0;
+	      s->sigaltstack = ss;
+	    }
+	}
+      else
+	{
+	  /* Linux accepts SS_ONSTACK from old programs and clears it:
+	     the new stack is not the one in use.  */
+	  ss.ss_flags &= ~SS_ONSTACK;
+	  if (ss.ss_flags != 0)
+	    err = EINVAL;
+	  else if (old.ss_flags & SS_ONSTACK)
+	    /* The stack in use cannot be changed.  */
+	    err = EPERM;
+	  else if (ss.ss_size < MINSIGSTKSZ)
+	    err = ENOMEM;
+	  else
+	    s->sigaltstack = ss;
+	}
+    }
 
   __spin_unlock (&s->lock);
+
+  if (err != 0)
+    return __hurd_fail (err);
 
   if (oss != NULL)
     *oss = old;

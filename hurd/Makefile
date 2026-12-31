@@ -26,6 +26,7 @@ tests := test-sig-xstate \
 	tst-userlink \
 	tst-userlink-size
 $(objpfx)tst-socket-identity: $(shared-thread-library)
+tests += tst-sigaltstack-errors
 $(objpfx)tst-userlink: $(shared-thread-library) $(objdir)/mach/libmachuser.so
 $(objpfx)test-sig-xstate: $(shared-thread-library)
 $(objpfx)test-sig-rpc-interrupted: $(shared-thread-library) $(objdir)/hurd/libhurduser.so

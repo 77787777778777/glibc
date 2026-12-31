@@ -166,10 +166,19 @@ __pthread_create_internal (struct __pthread **thread,
   else
     {
       /* Allocate a stack.  */
+      size_t guardsize = ((setup->__guardsize + __vm_page_size - 1)
+			  / __vm_page_size) * __vm_page_size;
+
+      /* A size which leaves no room for the guard is no stack size.  */
+      if (guardsize < setup->__guardsize
+	  || stacksize > (size_t) -1 - guardsize)
+	{
+	  err = EAGAIN;
+	  goto failed_stack_alloc;
+	}
+
       err = __pthread_stack_alloc (&pthread->stackaddr,
-				   ((setup->__guardsize + __vm_page_size - 1)
-				    / __vm_page_size) * __vm_page_size
-				   + stacksize);
+				   guardsize + stacksize);
       if (err)
 	goto failed_stack_alloc;
 

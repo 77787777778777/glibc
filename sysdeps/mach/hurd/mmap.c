@@ -194,6 +194,10 @@ __mmap (void *addr, size_t len, int prot, int flags, int fd, off_t offset)
   if (err == KERN_PROTECTION_FAILURE)
     err = EACCES;
 
+  /* The range reaches beyond the address space.  */
+  if ((flags & MAP_FIXED) && err == KERN_INVALID_ADDRESS)
+    err = ENOMEM;
+
   if (err)
     return (void *) (long int) __hurd_fail (err);
 

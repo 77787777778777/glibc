@@ -350,4 +350,5 @@ endif
 
 ifeq ($(subdir),hurd)
 tests += tst-mlockall-flags
+tests += tst-mmap-address-checks
 endif

@@ -3253,11 +3253,14 @@ The return value is @code{0} on success and @code{-1} on failure.  If
 
 @table @code
 @item EINVAL
-You tried to disable a stack that was in fact currently in use.
+The value of the @code{ss_flags} field is not valid.
+
+@item EPERM
+You tried to change or disable a stack that was in fact currently in use.
 
 @item ENOMEM
 The size of the alternate stack was too small.
-It must be greater than @code{MINSIGSTKSZ}.
+It must be at least @code{MINSIGSTKSZ}.
 @end table
 @end deftypefun
 

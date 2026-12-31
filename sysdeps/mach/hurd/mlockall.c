@@ -32,6 +32,10 @@ mlockall (int flags)
   mach_port_t host;
   error_t err;
 
+  /* For vm_wire_all, zero means to unlock all the memory.  */
+  if (flags == 0 || (flags & ~(MCL_CURRENT | MCL_FUTURE)) != 0)
+    return __hurd_fail (EINVAL);
+
   err = __get_privileged_ports (&host, NULL);
   if (err)
     return __hurd_fail (err);

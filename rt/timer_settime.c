@@ -50,6 +50,15 @@ __timer_settime (timer_t timerid, int flags, const struct itimerspec *value,
       goto bail;
     }
 
+  /* Negative seconds are no time, as Linux refuses them too.  A
+     negative interval would make the timer thread subtract time for
+     ever.  */
+  if (value->it_interval.tv_sec < 0 || value->it_value.tv_sec < 0)
+    {
+      __set_errno (EINVAL);
+      goto bail;
+    }
+
   __pthread_mutex_lock (&__timer_mutex);
 
   /* One final check of timer validity; this one is possible only

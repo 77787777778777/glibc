@@ -34,7 +34,9 @@ __mprotect (void *addr, size_t len, int prot)
   if (prot & PROT_READ)
     vmprot |= VM_PROT_READ;
   if (prot & PROT_WRITE)
-    vmprot |= VM_PROT_WRITE;
+    /* No page can be written but not read on x86, and the kernel does
+       not map it at all if it is asked for one.  */
+    vmprot |= VM_PROT_READ | VM_PROT_WRITE;
   if (prot & PROT_EXEC)
     vmprot |= VM_PROT_EXECUTE;
 

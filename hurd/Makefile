@@ -248,15 +248,10 @@ $(objpfx)tst-fork-signal: $(shared-thread-library)
 $(objpfx)tst-create-signal: $(shared-thread-library)
 tests += tst-longjmp-port
 $(objpfx)tst-longjmp-port: $(shared-thread-library)
-# A handler's mask cannot block SIGKILL or SIGSTOP; the static program checks
-# the same without the thread library.
-tests += tst-signal-mask
-tests += tst-signal-mask-static
-tests-static += tst-signal-mask-static
-tests += tst-stop-threads
-$(objpfx)tst-stop-threads: $(shared-thread-library)
 tests += tst-fork-locks
 $(objpfx)tst-fork-locks: $(shared-thread-library)
+tests += tst-stop-threads
+$(objpfx)tst-stop-threads: $(shared-thread-library)
 tests += tst-exit-signal tst-exit-cancel
 $(objpfx)tst-exit-signal: $(shared-thread-library)
 $(objpfx)tst-exit-cancel: $(shared-thread-library)
@@ -266,6 +261,11 @@ tests += tst-exec-rlimit-static
 tests-static += tst-exec-rlimit-static
 tests += tst-exec-rlimit-fork
 $(objpfx)tst-exec-rlimit-fork: $(shared-thread-library)
+# A handler's mask cannot block SIGKILL or SIGSTOP; the static program checks
+# the same without the thread library.
+tests += tst-signal-mask
+tests += tst-signal-mask-static
+tests-static += tst-signal-mask-static
 include ../Rules
 
 # intr-rpc.defs defines the INTR_INTERFACE macro to make the generated RPC

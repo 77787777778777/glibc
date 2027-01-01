@@ -74,6 +74,7 @@ tests := tst-shm tst-timer tst-timer2 \
 	 tst-bz28213 \
 	 tst-timer3 tst-timer4 tst-timer5 \
 	 tst-timer-monotonic \
+	 tst-timer-thread-exit \
 	 tst-timer-delete-notify \
 	 tst-timer-overrun-reuse \
 	 tst-timer-short-interval \

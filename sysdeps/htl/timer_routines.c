@@ -277,7 +277,21 @@ thread_cleanup (void *val)
       thread->current_timer = 0;
 
       if (list_isempty (&thread->timer_queue))
-	__timer_thread_dealloc (thread);
+	{
+	  /* A timer which is still in use may name this thread though it
+	     has left the queue: keep the node for it, and let setting the
+	     timer again start a thread on it.  */
+	  int used = 0;
+	  for (int i = 0; i < TIMER_MAX; ++i)
+	    if (__timer_array[i].inuse == TIMER_INUSE
+		&& __timer_array[i].thread == thread)
+	      {
+		used = 1;
+		break;
+	      }
+	  if (!used)
+	    __timer_thread_dealloc (thread);
+	}
       else
 	(void) __timer_thread_start (thread);
 

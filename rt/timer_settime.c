@@ -120,6 +120,14 @@ __timer_settime (timer_t timerid, int flags, const struct itimerspec *value,
 	 queue: wake up the thread.  */
       if (thread != NULL)
 	{
+	  /* The thread may have ended in a notification; start another on
+	     its node so the timer has one.  */
+	  if (! thread->exists
+	      && __timer_thread_start (thread) < 0)
+	    {
+	      __set_errno (EAGAIN);
+	      goto unlock_bail;
+	    }
 	  __timer_thread_queue_timer (thread, timer);
 	  need_wakeup = 1;
 	}

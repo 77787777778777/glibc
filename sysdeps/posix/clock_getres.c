@@ -59,6 +59,8 @@ __clock_getres (clockid_t clock_id, struct timespec *res)
     case CLOCK_MONOTONIC_RAW:
     case CLOCK_REALTIME_COARSE:
     case CLOCK_MONOTONIC_COARSE:
+    case CLOCK_PROCESS_CPUTIME_ID:
+    case CLOCK_THREAD_CPUTIME_ID:
       retval = realtime_getres (res);
       break;
 

@@ -144,9 +144,10 @@ __timer_create (clockid_t clock_id, struct sigevent *evp, timer_t *timerid)
 	  goto unlock_bail;
 	}
 
-      /* If the thread is not running already, try to start it.  */
+      /* If the thread is not running already, try to start it.  It
+	 returns -1 when it cannot start a thread.  */
       if (! thread->exists
-	  && __builtin_expect (! __timer_thread_start (thread), 0))
+	  && __builtin_expect (__timer_thread_start (thread) < 0, 0))
 	{
 	  __set_errno (EAGAIN);
 	  goto unlock_bail;

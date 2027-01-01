@@ -382,9 +382,21 @@ enum
 #define SO_ERROR SO_ERROR
     SO_STYLE = 0x1008,		/* Get socket connection style.  */
 #define SO_STYLE SO_STYLE
-    SO_TYPE = SO_STYLE		/* Compatible name for SO_STYLE.  */
+    SO_TYPE = SO_STYLE,		/* Compatible name for SO_STYLE.  */
 #define SO_TYPE SO_TYPE
+    SO_PEERCRED = 0x1022	/* Get credentials of the peer.  */
+#define SO_PEERCRED SO_PEERCRED
   };
+
+#ifdef __USE_GNU
+/* Credentials returned by SO_PEERCRED.  */
+struct ucred
+  {
+    __pid_t pid;
+    __uid_t uid;
+    __gid_t gid;
+  };
+#endif
 
 /* Structure used to manipulate the SO_LINGER option.  */
 struct linger

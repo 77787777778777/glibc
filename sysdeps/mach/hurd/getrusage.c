@@ -86,7 +86,7 @@ __getrusage (enum __rusage_who who, struct rusage *usage)
       break;
 
     default:
-      return EINVAL;
+      return __hurd_fail (EINVAL);
     }
 
   return 0;

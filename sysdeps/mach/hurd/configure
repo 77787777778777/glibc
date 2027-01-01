@@ -189,7 +189,9 @@ if test ${libc_cv_hurd_rpc_proc_getchildren_rusage+y}
 then :
   printf %s "(cached) " >&6
 else case e in #(
-  e) cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+  e) libc_rpc_CPPFLAGS=$CPPFLAGS
+CPPFLAGS="$CPPFLAGS -idirafter $srcdir"
+cat confdefs.h - <<_ACEOF >conftest.$ac_ext
 /* end confdefs.h.  */
 #include <hurd/process.defs>
 
@@ -203,7 +205,8 @@ else case e in #(
 esac
 fi
 rm -rf conftest*
- ;;
+
+CPPFLAGS=$libc_rpc_CPPFLAGS ;;
 esac
 fi
 { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $libc_cv_hurd_rpc_proc_getchildren_rusage" >&5

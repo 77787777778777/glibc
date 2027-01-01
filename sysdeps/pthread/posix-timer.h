@@ -18,6 +18,7 @@
 
 #include <limits.h>
 #include <signal.h>
+#include <stdint.h>
 #include <list.h>
 
 
@@ -132,15 +133,38 @@ timespec_compare (const struct timespec *left, const struct timespec *right)
   return 0;
 }
 
+/* The largest and the smallest time_t.  */
+#define TIMER_TIME_MAX \
+  ((time_t) ((((uintmax_t) 1) << (sizeof (time_t) * CHAR_BIT - 1)) - 1))
+#define TIMER_TIME_MIN (-TIMER_TIME_MAX - 1)
+
+/* Add two times.  A sum beyond the range of time_t is held at the end of
+   that range, as Linux's timers hold a time beyond theirs at their
+   largest: the addition of a long interval to the time now is not
+   allowed to wrap around into the past and expire at once.  */
 static inline void
 timespec_add (struct timespec *sum, const struct timespec *left,
 	      const struct timespec *right)
 {
+  if ((right->tv_sec > 0 && left->tv_sec > TIMER_TIME_MAX - right->tv_sec)
+      || (right->tv_sec < 0 && left->tv_sec < TIMER_TIME_MIN - right->tv_sec))
+    {
+      int late = right->tv_sec > 0;
+      sum->tv_sec = late ? TIMER_TIME_MAX : TIMER_TIME_MIN;
+      sum->tv_nsec = late ? 999999999 : 0;
+      return;
+    }
+
   sum->tv_sec = left->tv_sec + right->tv_sec;
   sum->tv_nsec = left->tv_nsec + right->tv_nsec;
 
   if (sum->tv_nsec >= 1000000000)
     {
+      if (sum->tv_sec == TIMER_TIME_MAX)
+	{
+	  sum->tv_nsec = 999999999;
+	  return;
+	}
       ++sum->tv_sec;
       sum->tv_nsec -= 1000000000;
     }

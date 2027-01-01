@@ -412,10 +412,17 @@ thread_wait (struct thread_node *self)
     }
 
   /* Nothing tells that the clock has been set, so while a timer waits for a
-     time of CLOCK_REALTIME, look at that clock again every second.  */
+     time of CLOCK_REALTIME, look at that clock again every second.  And
+     Mach's message timeout is 32 bits of milliseconds, so a timer far
+     away must not ask for a wait longer than an hour: it would wrap.  */
   if (settable && least.tv_sec >= 1)
     {
       least.tv_sec = 1;
+      least.tv_nsec = 0;
+    }
+  else if (least.tv_sec >= 3600)
+    {
+      least.tv_sec = 3600;
       least.tv_nsec = 0;
     }
 

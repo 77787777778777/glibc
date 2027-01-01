@@ -74,6 +74,7 @@ tests := tst-shm tst-timer tst-timer2 \
 	 tst-bz28213 \
 	 tst-timer3 tst-timer4 tst-timer5 \
 	 tst-timer-monotonic \
+	 tst-timer-short-interval \
 	 tst-timer-time-max \
 	 tst-timer-negative \
 	 tst-timer-settime-stale \

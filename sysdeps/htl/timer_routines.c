@@ -18,6 +18,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <pthreadP.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -344,6 +345,20 @@ thread_expire_timer (struct thread_node *self, struct timer_node *timer)
 }
 
 
+/* Set *NS to T in nanoseconds; return 0 when it does not fit in an
+   unsigned long long (more than 584 years).  */
+static int
+timespec_to_ns (const struct timespec *t, unsigned long long *ns)
+{
+  if (t->tv_sec < 0
+      || ((unsigned long long) t->tv_sec
+	  > (ULLONG_MAX - (unsigned long long) t->tv_nsec) / 1000000000ULL))
+    return 0;
+  *ns = (unsigned long long) t->tv_sec * 1000000000ULL + t->tv_nsec;
+  return 1;
+}
+
+
 /* Return the first timer in SELF's queue whose time has come, given the
    time on both clocks, or NULL.  Timers measured by different clocks share
    the queue, and setting CLOCK_REALTIME changes their order, so look at all
@@ -470,16 +485,56 @@ thread_func (void *arg)
 	  if (__builtin_expect (timer->value.it_interval.tv_sec, 0) != 0
 	      || timer->value.it_interval.tv_nsec != 0)
 	    {
-	      timer->overrun_count = 0;
-	      timespec_add (&timer->expirytime, &timer->expirytime,
+	      struct timespec base, late, rem, span;
+
+	      /* The next expiry after the one served now.  */
+	      timespec_add (&base, &timer->expirytime,
 			    &timer->value.it_interval);
-	      while (timespec_compare (&timer->expirytime, now) < 0)
+	      timer->overrun_count = 0;
+	      if (timespec_compare (&base, now) < 0)
 		{
-		  timespec_add (&timer->expirytime, &timer->expirytime,
-				&timer->value.it_interval);
-		  if (timer->overrun_count < DELAYTIMER_MAX)
-		    ++timer->overrun_count;
+		  unsigned long long dns, ins;
+
+		  timespec_sub (&late, now, &base);
+		  if (timespec_compare (&late,
+					&timer->value.it_interval) < 0)
+		    {
+		      /* Less than one interval late.  */
+		      timer->overrun_count = 1;
+		      timespec_sub (&span, &timer->value.it_interval, &late);
+		      timespec_add (&base, now, &span);
+		    }
+		  else if (timespec_to_ns (&late, &dns)
+			   && timespec_to_ns (&timer->value.it_interval,
+					      &ins))
+		    {
+		      unsigned long long q = dns / ins;
+		      unsigned long long r = dns % ins;
+		      unsigned long long missed = q + (r != 0);
+
+		      timer->overrun_count
+			= (missed > (unsigned long long) DELAYTIMER_MAX
+			   ? DELAYTIMER_MAX : (int) missed);
+		      if (r == 0)
+			base = *now;
+		      else
+			{
+			  rem.tv_sec = r / 1000000000;
+			  rem.tv_nsec = r % 1000000000;
+			  timespec_sub (&span, &timer->value.it_interval,
+					&rem);
+			  timespec_add (&base, now, &span);
+			}
+		    }
+		  else
+		    {
+		      /* More than 584 years late: the overruns are past
+			 their limit and the phase no longer matters.  */
+		      timer->overrun_count = DELAYTIMER_MAX;
+		      base = *now;
+		    }
 		}
+	      timer->expirytime = base;
 	      __timer_thread_queue_timer (self, timer);
 	    }
 

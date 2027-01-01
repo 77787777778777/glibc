@@ -1682,6 +1682,10 @@ post_signal (struct hurd_sigstate *ss,
 	if (! (action->sa_flags & (SA_RESETHAND | SA_NODEFER)))
 	  __sigaddset (&ss->blocked, signo);
 
+	/* SIGKILL and SIGSTOP cannot be blocked.  POSIX requires them to be
+	   silently excluded from any signal mask, the handler's included.  */
+	ss->blocked &= ~_SIG_CANT_MASK;
+
 	/* Reset to SIG_DFL if requested.  SIGILL and SIGTRAP cannot
            be automatically reset when delivered; the system silently
            enforces this restriction.  */

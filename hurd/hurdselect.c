@@ -676,12 +676,13 @@ _hurd_select (int nfds,
 		  && msg.head.msgh_size == sizeof msg.error)
 		{
 		  /* EINTR response; poll for further responses
-		     and then return quickly.  This server owes nothing.  */
+		     and then return quickly.  This server owes nothing, and
+		     has not said that anything is ready.  */
 		  if (firstfd != -1)
 		    for (i = firstfd; i <= lastfd; ++i)
 		      if (d[i].type != 0
 			  && d[i].reply_port == msg.head.msgh_local_port)
-			d[i].type |= SELECT_RETURNED;
+			d[i].type = SELECT_RETURNED;
 		  err = EINTR;
 		  goto poll;
 		}

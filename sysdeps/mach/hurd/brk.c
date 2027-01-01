@@ -181,3 +181,12 @@ init_brk (void)
     }
 }
 SET_RELHOOK (_hurd_preinit_hook, init_brk);
+
+/* A thread which held the lock when this task was made by fork is not here to
+   release it.  */
+static void attribute_used_retain
+fork_child_brk (void)
+{
+  __mutex_init (&_hurd_brk_lock);
+}
+text_set_element (_hurd_fork_child_hook, fork_child_brk);

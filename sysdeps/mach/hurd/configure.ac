@@ -27,13 +27,18 @@ dnl
 dnl hurd_RPC_CHECK(interface.defs, rpc_method, define)
 dnl
 dnl Check if rpc_method RPC is defined by interface.defs
-dnl and define `define`.
+dnl and define `define`.  The interfaces include <bits/utsname.h>, which is
+dnl our own header.  The system has none yet while its first C library is
+dnl built, so let the preprocessor find it here.
 dnl
 AC_DEFUN([hurd_RPC_CHECK], [dnl
 AC_CACHE_CHECK(for $2 in $1, libc_cv_hurd_rpc_$2, [dnl
+libc_rpc_CPPFLAGS=$CPPFLAGS
+CPPFLAGS="$CPPFLAGS -idirafter $srcdir"
 AC_EGREP_HEADER($2, hurd/$1,
 		libc_cv_hurd_rpc_$2=yes,
-		libc_cv_hurd_rpc_$2=no)])
+		libc_cv_hurd_rpc_$2=no)
+CPPFLAGS=$libc_rpc_CPPFLAGS])
 if test $libc_cv_hurd_rpc_$2 = yes; then
   AC_DEFINE([$3])
 fi

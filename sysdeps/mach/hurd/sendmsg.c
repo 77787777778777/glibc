@@ -17,13 +17,16 @@
 
 #include <errno.h>
 #include <string.h>
+#include <sys/param.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <unistd.h>
 
 #include <hurd.h>
 #include <hurd/fd.h>
 #include <hurd/ifsock.h>
 #include <hurd/socket.h>
+#include <hurd/auth_request.h>
 #include <sysdep-cancel.h>
 #include "hurd/hurdsocket.h"
 
@@ -110,6 +113,8 @@ __libc_sendmsg (int fd, const struct msghdr *message, int flags)
     if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS)
       nports += (cmsg->cmsg_len - CMSG_ALIGN (sizeof (struct cmsghdr)))
 		/ sizeof (int);
+    else if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_CREDS)
+      nports++;
 
   if (nports)
     ports = __alloca (nports * sizeof (mach_port_t));
@@ -143,6 +148,51 @@ __libc_sendmsg (int fd, const struct msghdr *message, int flags)
 	      if (err)
 		goto out;
 	    }
+	}
+      else if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_CREDS)
+	{
+	  /* SCM_CREDS support: send credentials.   */
+	  mach_port_t rendezvous  = __mach_reply_port (), reply;
+	  struct cmsgcred *ucredp;
+
+	  err = __mach_port_insert_right (mach_task_self (), rendezvous,
+					  rendezvous, MACH_MSG_TYPE_MAKE_SEND);
+	  ports[nports++] = rendezvous;
+	  if (err)
+	    goto out;
+
+	  ucredp = (struct cmsgcred *) CMSG_DATA(cmsg);
+	  /* Fill in credentials data */
+	  ucredp->cmcred_pid = __getpid();
+	  ucredp->cmcred_uid = __getuid();
+	  ucredp->cmcred_euid = __geteuid();
+	  ucredp->cmcred_gid = __getgid();
+	  /* The first groups there is room for, as in FreeBSD.  */
+	  int ngroups = __getgroups (0, NULL);
+	  if (ngroups >= 0)
+	    {
+	      gid_t groups[ngroups + 1];
+	      ngroups = __getgroups (ngroups, groups);
+	      if (ngroups >= 0)
+		{
+		  ngroups = MIN (ngroups, CMGROUP_MAX);
+		  memcpy (ucredp->cmcred_groups, groups,
+			  ngroups * sizeof (gid_t));
+		}
+	    }
+	  ucredp->cmcred_ngroups = ngroups;
+
+	  /* And make auth server authenticate us.  */
+	  reply = __mach_reply_port();
+	  err = __USEPORT
+	    (AUTH, __auth_user_authenticate_request (port,
+					reply, MACH_MSG_TYPE_MAKE_SEND_ONCE,
+					rendezvous, MACH_MSG_TYPE_MAKE_SEND));
+	  /* Nobody waits for the answer.  The rendezvous port has to live
+	     until the receiver has asked about it, and stays.  */
+	  __mach_port_destroy (__mach_task_self (), reply);
+	  if (err)
+	    goto out;
 	}
     }
 

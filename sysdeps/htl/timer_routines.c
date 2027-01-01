@@ -344,10 +344,90 @@ thread_expire_timer (struct thread_node *self, struct timer_node *timer)
 }
 
 
+/* Return the first timer in SELF's queue whose time has come, given the
+   time on both clocks, or NULL.  Timers measured by different clocks share
+   the queue, and setting CLOCK_REALTIME changes their order, so look at all
+   of them.  */
+static struct timer_node *
+thread_due_timer (struct thread_node *self, const struct timespec *realtime,
+		  const struct timespec *monotonic)
+{
+  struct list_head *iter;
+
+  for (iter = list_first (&self->timer_queue);
+       iter != list_null (&self->timer_queue);
+       iter = list_next (iter))
+    {
+      struct timer_node *timer = timer_links2ptr (iter);
+      const struct timespec *now = (timer->expiry_clock == CLOCK_REALTIME
+				    ? realtime : monotonic);
+
+      if (timespec_compare (now, &timer->expirytime) >= 0)
+	return timer;
+    }
+
+  return NULL;
+}
+
+
+/* Sleep until SELF's queue changes or one of its timers is due.  */
+static void
+thread_wait (struct thread_node *self)
+{
+  struct timespec realtime, monotonic, least, left;
+  struct list_head *iter;
+  int armed = 0, settable = 0;
+
+  __clock_gettime (CLOCK_REALTIME, &realtime);
+  __clock_gettime (CLOCK_MONOTONIC, &monotonic);
+
+  for (iter = list_first (&self->timer_queue);
+       iter != list_null (&self->timer_queue);
+       iter = list_next (iter))
+    {
+      struct timer_node *timer = timer_links2ptr (iter);
+      const struct timespec *now = &monotonic;
+
+      if (timer->expiry_clock == CLOCK_REALTIME)
+	{
+	  now = &realtime;
+	  settable = 1;
+	}
+
+      if (timespec_compare (now, &timer->expirytime) >= 0)
+	return;
+
+      timespec_sub (&left, &timer->expirytime, now);
+      if (!armed || timespec_compare (&left, &least) < 0)
+	least = left;
+      armed = 1;
+    }
+
+  if (!armed)
+    {
+      /* Insertions must wake up the thread by broadcasting this condition
+	 variable.  */
+      __pthread_cond_wait (&self->cond, &__timer_mutex);
+      return;
+    }
+
+  /* Nothing tells that the clock has been set, so while a timer waits for a
+     time of CLOCK_REALTIME, look at that clock again every second.  */
+  if (settable && least.tv_sec >= 1)
+    {
+      least.tv_sec = 1;
+      least.tv_nsec = 0;
+    }
+
+  timespec_add (&monotonic, &monotonic, &least);
+  __pthread_cond_clockwait (&self->cond, &__timer_mutex, CLOCK_MONOTONIC,
+			    &monotonic);
+}
+
+
 /* Thread function; executed by each timer thread. The job of this
    function is to wait on the thread's timer queue and expire the
-   timers in chronological order as close to their scheduled time as
-   possible.  */
+   timers as close to their scheduled time as possible.  */
 static void
 __attribute__ ((noreturn))
 thread_func (void *arg)
@@ -364,66 +444,42 @@ thread_func (void *arg)
 
   while (1)
     {
-      struct list_head *first;
-      struct timer_node *timer = NULL;
+      struct timespec realtime, monotonic;
+      struct timer_node *timer;
 
-      /* While the timer queue is not empty, inspect the first node.  */
-      first = list_first (&self->timer_queue);
-      if (first != list_null (&self->timer_queue))
+      __clock_gettime (CLOCK_REALTIME, &realtime);
+      __clock_gettime (CLOCK_MONOTONIC, &monotonic);
+
+      /* If a timer is due or overdue, remove it from the queue.  If it's
+	 a periodic timer, re-compute its new time and requeue it.  Either
+	 way, perform the timer expiry.  */
+      while ((timer = thread_due_timer (self, &realtime, &monotonic)) != NULL)
 	{
-	  struct timespec now;
+	  const struct timespec *now = (timer->expiry_clock == CLOCK_REALTIME
+					? &realtime : &monotonic);
 
-	  timer = timer_links2ptr (first);
+	  list_unlink_ip (&timer->links);
 
-	  /* This assumes that the elements of the list of one thread
-	     are all for the same clock.  */
-	  __clock_gettime (timer->clock, &now);
-
-	  while (1)
+	  if (__builtin_expect (timer->value.it_interval.tv_sec, 0) != 0
+	      || timer->value.it_interval.tv_nsec != 0)
 	    {
-	      /* If the timer is due or overdue, remove it from the queue.
-		 If it's a periodic timer, re-compute its new time and
-		 requeue it.  Either way, perform the timer expiry. */
-	      if (timespec_compare (&now, &timer->expirytime) < 0)
-		break;
-
-	      list_unlink_ip (first);
-
-	      if (__builtin_expect (timer->value.it_interval.tv_sec, 0) != 0
-		  || timer->value.it_interval.tv_nsec != 0)
+	      timer->overrun_count = 0;
+	      timespec_add (&timer->expirytime, &timer->expirytime,
+			    &timer->value.it_interval);
+	      while (timespec_compare (&timer->expirytime, now) < 0)
 		{
-		  timer->overrun_count = 0;
 		  timespec_add (&timer->expirytime, &timer->expirytime,
 				&timer->value.it_interval);
-		  while (timespec_compare (&timer->expirytime, &now) < 0)
-		    {
-		      timespec_add (&timer->expirytime, &timer->expirytime,
-				    &timer->value.it_interval);
-		      if (timer->overrun_count < DELAYTIMER_MAX)
-			++timer->overrun_count;
-		    }
-		  __timer_thread_queue_timer (self, timer);
+		  if (timer->overrun_count < DELAYTIMER_MAX)
+		    ++timer->overrun_count;
 		}
-
-	      thread_expire_timer (self, timer);
-
-	      first = list_first (&self->timer_queue);
-	      if (first == list_null (&self->timer_queue))
-		break;
-
-	      timer = timer_links2ptr (first);
+	      __timer_thread_queue_timer (self, timer);
 	    }
+
+	  thread_expire_timer (self, timer);
 	}
 
-      /* If the queue is not empty, wait until the expiry time of the
-	 first node.  Otherwise wait indefinitely.  Insertions at the
-	 head of the queue must wake up the thread by broadcasting
-	 this condition variable.  */
-      if (timer != NULL)
-	__pthread_cond_timedwait (&self->cond, &__timer_mutex,
-				&timer->expirytime);
-      else
-	__pthread_cond_wait (&self->cond, &__timer_mutex);
+      thread_wait (self);
     }
   /* This macro will never be executed since the while loop loops
      forever - but we have to add it for proper nesting.  */
@@ -431,16 +487,13 @@ thread_func (void *arg)
 }
 
 
-/* Enqueue a timer in wakeup order in the thread's timer queue.
-   Returns 1 if the timer was inserted at the head of the queue,
-   causing the queue's next wakeup time to change. */
-
-int
+/* Enqueue a timer in the thread's timer queue, in the order of the expiry
+   times; timers measured by the same clock are so in wakeup order.  */
+void
 __timer_thread_queue_timer (struct thread_node *thread,
 			    struct timer_node *insert)
 {
   struct list_head *iter;
-  int athead = 1;
 
   for (iter = list_first (&thread->timer_queue);
        iter != list_null (&thread->timer_queue);
@@ -450,11 +503,9 @@ __timer_thread_queue_timer (struct thread_node *thread,
 
       if (timespec_compare (&insert->expirytime, &timer->expirytime) < 0)
 	  break;
-      athead = 0;
     }
 
   list_insbefore (iter, &insert->links);
-  return athead;
 }
 
 

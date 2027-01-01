@@ -51,16 +51,21 @@ __timer_settime (timer_t timerid, int flags, const struct itimerspec *value,
     }
 
   __pthread_mutex_lock (&__timer_mutex);
-  timer_addref (timer);
 
   /* One final check of timer validity; this one is possible only
-     until we have the mutex, because it accesses the inuse flag. */
+     until we have the mutex, because it accesses the inuse flag.  The
+     reference is taken after the check: a timer deleted while this call
+     waited for the mutex must not be referenced, or giving that
+     reference back would put its slot on the free list twice.  */
 
   if (! timer_valid(timer))
     {
       __set_errno (EINVAL);
-      goto unlock_bail;
+      __pthread_mutex_unlock (&__timer_mutex);
+      goto bail;
     }
+
+  timer_addref (timer);
 
   if (ovalue != NULL)
     {

@@ -22,7 +22,7 @@ __task2pid (task_t task)
 {
   error_t err;
   pid_t pid;
-  err = __USEPORT (PROC, __proc_task2pid (port, task, &pid));
+  err = __USEPORT_PROC (__proc_task2pid (port, task, &pid));
   return err ? (pid_t) __hurd_fail (err) : pid;
 }
 

@@ -80,6 +80,21 @@ default_sigaction (struct sigaction actions[NSIG])
     actions[signo] = actions[0];
 }
 
+/* Have the proc server stop all other threads of this task.  The cell of the
+   proc port stays locked meanwhile, so that none of them is stopped while it
+   holds that lock: the signal thread needs it again before they go on.  */
+static error_t
+stop_other_threads (void)
+{
+  struct hurd_port *cell = &_hurd_ports[INIT_PORT_PROC];
+  error_t err;
+
+  __spin_lock (&cell->lock);
+  err = __proc_dostop (cell->port, _hurd_msgport_thread);
+  __spin_unlock (&cell->lock);
+  return err;
+}
+
 /* Lock _hurd_siglock and LOCK, which is the lock of a sigstate.  The signal
    thread waits for either of the two while it holds the other: for
    _hurd_siglock in post_signal, for a sigstate in post_all_pending_signals.
@@ -1013,24 +1028,22 @@ post_signal (struct hurd_sigstate *ss,
   void suspend (void)
     {
       /* Stop all other threads and mark ourselves stopped.  */
-      __USEPORT (PROC,
-		 ({
-		   /* Hold the siglock while stopping other threads to be
-		      sure it is not held by another thread afterwards.  */
-		   __mutex_lock (&_hurd_siglock);
-		   __proc_dostop (port, _hurd_msgport_thread);
-		   __mutex_unlock (&_hurd_siglock);
-		   /* Drop SS->lock across the reply waits (up to 60s
-		      per thread): all threads are stopped, so SS is
-		      quiescent meanwhile; holding it would wedge
-		      every user of this sigstate for the whole stop.
-		      Callers re-acquire on return.  */
-		   _hurd_sigstate_unlock (ss);
-		   abort_all_rpcs (signo, &thread_state, 1);
-		   _hurd_sigstate_lock (ss);
-		   reply ();
-		   __proc_mark_stop (port, signo, detail->code);
-		 }));
+
+      /* Hold the siglock while stopping other threads to be
+	 sure it is not held by another thread afterwards.  */
+      __mutex_lock (&_hurd_siglock);
+      stop_other_threads ();
+      __mutex_unlock (&_hurd_siglock);
+      /* Drop SS->lock across the reply waits (up to 60s
+	 per thread): all threads are stopped, so SS is
+	 quiescent meanwhile; holding it would wedge
+	 every user of this sigstate for the whole stop.
+	 Callers re-acquire on return.  */
+      _hurd_sigstate_unlock (ss);
+      abort_all_rpcs (signo, &thread_state, 1);
+      _hurd_sigstate_lock (ss);
+      reply ();
+      __USEPORT_PROC (__proc_mark_stop (port, signo, detail->code));
       _hurd_stopped = 1;
     }
   /* Resume the process after a suspension.  */
@@ -1045,7 +1058,7 @@ post_signal (struct hurd_sigstate *ss,
 	return;
 
       /* Tell the proc server we are continuing.  */
-      __USEPORT (PROC, __proc_mark_cont (port));
+      __USEPORT_PROC (__proc_mark_cont (port));
       /* Fetch ports to all our threads and resume them.  */
       err = __task_threads (__mach_task_self (), &threads, &nthreads);
       assert_perror (err);
@@ -1321,8 +1334,8 @@ post_signal (struct hurd_sigstate *ss,
 	  /* We are already stopped, but receiving an untraced stop
 	     signal.  Instead of resuming and suspending again, just
 	     notify the proc server of the new stop signal.  */
-	  error_t err = __USEPORT (PROC, __proc_mark_stop
-				   (port, signo, detail->code));
+	  error_t err = __USEPORT_PROC (__proc_mark_stop
+					(port, signo, detail->code));
 	  assert_perror (err);
 	}
       else
@@ -1391,7 +1404,7 @@ post_signal (struct hurd_sigstate *ss,
 	  }
 
 	/* Have the proc server stop all other threads in our task.  */
-	err = __USEPORT (PROC, __proc_dostop (port, _hurd_msgport_thread));
+	err = stop_other_threads ();
 	assert_perror (err);
 	/* No more user instructions will be executed.
 	   The signal can now be considered delivered.  */
@@ -1789,7 +1802,7 @@ signal_allowed (int signo, mach_port_t refport)
       {
 	/* A continue signal can be sent by anyone in the session.  */
 	mach_port_t sessport;
-	if (! __USEPORT (PROC, __proc_getsidport (port, &sessport)))
+	if (! __USEPORT_PROC (__proc_getsidport (port, &sessport)))
 	  {
 	    __mach_port_deallocate (__mach_task_self (), sessport);
 	    if (refport == sessport)
@@ -2103,14 +2116,21 @@ reauth_proc (mach_port_t new)
       return;
     }
 
+  /* Once the proc server has this message, it destroys the old port.  Keep
+     the cell locked until it holds the new one: who finds the old port dead
+     gets the new one when he reads the cell again, and nobody sends anything
+     on the new one before this message.  */
+  HURD_CRITICAL_BEGIN;
+  __spin_lock (&_hurd_ports[INIT_PORT_PROC].lock);
   err = __proc_reauthenticate_complete (newproc);
   if (err)
-    {
-      __mach_port_deallocate (__mach_task_self (), newproc);
-      return;
-    }
-
-  _hurd_port_set (&_hurd_ports[INIT_PORT_PROC], newproc);
+    __spin_unlock (&_hurd_ports[INIT_PORT_PROC].lock);
+  else
+    /* This unlocks the cell.  */
+    _hurd_port_locked_set (&_hurd_ports[INIT_PORT_PROC], newproc);
+  HURD_CRITICAL_END;
+  if (err)
+    __mach_port_deallocate (__mach_task_self (), newproc);
 
   (void) &reauth_proc;		/* Silence compiler warning.  */
 }

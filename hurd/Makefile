@@ -31,6 +31,8 @@ $(objpfx)test-sig-xstate: $(shared-thread-library)
 $(objpfx)test-sig-rpc-interrupted: $(shared-thread-library) $(objdir)/hurd/libhurduser.so
 tests += tst-select-slow-server
 $(objpfx)tst-select-slow-server: $(shared-thread-library) $(objdir)/mach/libmachuser.so $(objdir)/hurd/libhurduser.so
+tests += tst-setuid-proc
+$(objpfx)tst-setuid-proc: $(shared-thread-library)
 tests += tst-thread-names
 $(objpfx)tst-thread-names: $(shared-thread-library) $(objdir)/mach/libmachuser.so
 tests += tst-abort-sigthread

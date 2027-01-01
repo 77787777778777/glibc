@@ -317,11 +317,11 @@ __spawni (pid_t *pid, const char *file,
   // From here down we must deallocate TASK and PROC before returning.
   proc = MACH_PORT_NULL;
   auth = MACH_PORT_NULL;
-  err = __USEPORT (PROC, __proc_task2pid (port, task, &new_pid));
+  err = __USEPORT_PROC (__proc_task2pid (port, task, &new_pid));
   if (!err)
-    err = __USEPORT (PROC, __proc_task2proc (port, task, &proc));
+    err = __USEPORT_PROC (__proc_task2proc (port, task, &proc));
   if (!err)
-    err = __USEPORT (PROC, __proc_child (port, task));
+    err = __USEPORT_PROC (__proc_child (port, task));
   if (err)
     goto out;
 

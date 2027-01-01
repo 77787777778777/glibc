@@ -76,7 +76,7 @@ __getrusage (enum __rusage_who who, struct rusage *usage)
 
     case RUSAGE_CHILDREN:
 #ifdef HAVE_HURD_PROC_GETCHILDREN_RUSAGE
-      err = __USEPORT (PROC, __proc_getchildren_rusage (port, usage));
+      err = __USEPORT_PROC (__proc_getchildren_rusage (port, usage));
       if (err)
 	return __hurd_fail (err);
 #else

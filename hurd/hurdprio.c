@@ -43,7 +43,7 @@ _hurd_priority_which_map (enum __priority_which which, int who,
       break;
 
     case PRIO_PGRP:
-      err = __USEPORT (PROC, __proc_getpgrppids (port, who, &pids, &npids));
+      err = __USEPORT_PROC (__proc_getpgrppids (port, who, &pids, &npids));
       for (i = 0; !err && i < npids; ++i)
 	err = (*function) (pids[i], 0);
       break;
@@ -51,7 +51,7 @@ _hurd_priority_which_map (enum __priority_which which, int who,
     case PRIO_USER:
       if (who == 0)
 	who = __geteuid ();
-      err = __USEPORT (PROC, __proc_getallpids (port, &pids, &npids));
+      err = __USEPORT_PROC (__proc_getallpids (port, &pids, &npids));
       for (i = 0; !err && i < npids; ++i)
 	{
 	  /* Get procinfo to check the owner.  */
@@ -59,10 +59,10 @@ _hurd_priority_which_map (enum __priority_which which, int who,
 	  mach_msg_type_number_t oldpisize = pisize;
 	  char *tw = 0;
 	  mach_msg_type_number_t twsz = 0;
-	  err = __USEPORT (PROC, __proc_getprocinfo (port, pids[i],
-						     &pi_flags,
-						     &pi, &pisize,
-						     &tw, &twsz));
+	  err = __USEPORT_PROC (__proc_getprocinfo (port, pids[i],
+						    &pi_flags,
+						    &pi, &pisize,
+						    &tw, &twsz));
 	  if (!err)
 	    {
 	      if (twsz)		/* Gratuitous.  */

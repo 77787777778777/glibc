@@ -32,12 +32,11 @@ _hurd_sig_post (pid_t pid, int sig, mach_port_t arg_refport)
 {
   int delivered = 0;		/* Set when we deliver any signal.  */
   error_t err;
-  mach_port_t proc;
-  struct hurd_userlink ulink;
 
   inline void kill_pid (pid_t pid) /* Kill one PID.  */
     {
-      err = HURD_MSGPORT_RPC (__proc_getmsgport (proc, pid, &msgport),
+      err = HURD_MSGPORT_RPC (__USEPORT_PROC (__proc_getmsgport (port, pid,
+							 &msgport)),
 			      (refport = arg_refport, 0), 0,
 			      /* If no message port we cannot send signals.  */
 			      msgport == MACH_PORT_NULL ? EPERM
@@ -46,15 +45,13 @@ _hurd_sig_post (pid_t pid, int sig, mach_port_t arg_refport)
 	delivered = 1;
     }
 
-  proc = _hurd_port_get (&_hurd_ports[INIT_PORT_PROC], &ulink);
-
   if (pid <= 0)
     {
       /* Send SIG to each process in pgrp (- PID).  */
       mach_msg_type_number_t npids = 10, i;
       pid_t pidsbuf[10], *pids = pidsbuf;
 
-      err = __proc_getpgrppids (proc, - pid, &pids, &npids);
+      err = __USEPORT_PROC (__proc_getpgrppids (port, - pid, &pids, &npids));
       if (!err)
 	{
 	  int self = 0;
@@ -80,8 +77,6 @@ _hurd_sig_post (pid_t pid, int sig, mach_port_t arg_refport)
     }
   else
     kill_pid (pid);
-
-  _hurd_port_free (&_hurd_ports[INIT_PORT_PROC], &ulink, proc);
 
   /* If we delivered no signals, but ERR is clear, this must mean that
      every kill_pid call failed with ESRCH, meaning all the processes in

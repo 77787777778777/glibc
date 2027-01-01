@@ -74,6 +74,7 @@ tests := tst-shm tst-timer tst-timer2 \
 	 tst-bz28213 \
 	 tst-timer3 tst-timer4 tst-timer5 \
 	 tst-timer-monotonic \
+	 tst-timer-create-fail \
 	 tst-timer-settime-ref \
 	 tst-cpuclock2 tst-cputimer1 tst-cputimer2 tst-cputimer3 \
 	 tst-clock_nanosleep2 \

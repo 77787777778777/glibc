@@ -35,6 +35,12 @@ tests += tst-setuid-proc
 $(objpfx)tst-setuid-proc: $(shared-thread-library)
 tests += tst-thread-names
 $(objpfx)tst-thread-names: $(shared-thread-library) $(objdir)/mach/libmachuser.so
+tests += tst-origin-env tst-origin-env-static
+tests-static += tst-origin-env-static
+modules-names += tst-origin-env-mod
+# The program dlopens the module by $ORIGIN: it must not be linked into it.
+$(objpfx)tst-origin-env: +nolink-deps += $(objpfx)tst-origin-env-mod.so
+$(objpfx)tst-origin-env: $(objpfx)tst-origin-env-mod.so
 tests += tst-abort-sigthread
 $(objpfx)tst-abort-sigthread: $(shared-thread-library) $(objdir)/hurd/libhurduser.so
 tests += tst-peercred

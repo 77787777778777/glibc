@@ -642,6 +642,8 @@ __timer_alloc (void)
       list_unlink_ip (node);
       timer->inuse = TIMER_INUSE;
       timer->refcount = 1;
+      /* A new timer starts without expirations behind it.  */
+      timer->overrun_count = 0;
       return timer;
     }
 

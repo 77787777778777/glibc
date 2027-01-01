@@ -153,6 +153,7 @@ thread_init (struct thread_node *thread, const pthread_attr_t *attr, clockid_t c
     }
 
   thread->exists = 0;
+  thread->forked = 0;
   INIT_LIST_HEAD (&thread->timer_queue);
   __pthread_cond_init (&thread->cond, 0);
   thread->current_timer = 0;
@@ -195,6 +196,29 @@ reinit_after_fork (void)
 {
   init_module ();
   __pthread_mutex_init (&__timer_mutex, 0);
+
+  /* A fork inside a timer notification leaves that timer thread as the
+     child's only thread, still on the stack of thread_func in the middle
+     of the callback, though init_module put its node on the free list.
+     Make the node the running timer thread it is, so that the child's
+     timers are served and the callback can finish.  A node whose thread
+     ended may have kept that thread's number, which can be given again:
+     only a node whose thread still exists is the caller.  */
+  pthread_t self = __pthread_self ();
+  for (int i = 0; i < THREAD_MAXNODES; ++i)
+    if (thread_array[i].exists && thread_array[i].id == self)
+      {
+	struct thread_node *thread = &thread_array[i];
+	pthread_attr_t attr = thread->attr;
+	clockid_t clock_id = thread->clock_id;
+
+	list_unlink (&thread->links);
+	thread_init (thread, &attr, clock_id);
+	thread->exists = 1;
+	thread->forked = 1;
+	list_append (&thread_active_list, &thread->links);
+	break;
+      }
 }
 
 
@@ -552,7 +576,12 @@ thread_func (void *arg)
 	     while the notification runs: a reference keeps the node.  */
 	  timer_addref (timer);
 	  thread_expire_timer (self, timer);
-	  timer_delref (timer);
+	  if (self->forked)
+	    /* A fork in the notification reinitialized the timer module
+	       under us; this reference is no longer part of it.  */
+	    self->forked = 0;
+	  else
+	    timer_delref (timer);
 	}
 
       thread_wait (self);

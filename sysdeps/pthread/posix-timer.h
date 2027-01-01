@@ -33,6 +33,10 @@ struct thread_node
   pthread_attr_t attr;
   pthread_t id;
   unsigned int exists;
+  /* Set in a child of a fork which happened in this thread's notification:
+     the module was reinitialized under the notification, whose reference
+     is no longer counted.  */
+  unsigned int forked;
   struct list_head timer_queue;
   pthread_cond_t cond;
   struct timer_node *current_timer;

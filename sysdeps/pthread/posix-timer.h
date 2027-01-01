@@ -204,7 +204,6 @@ list_unlink_ip (struct list_head *list)
 
 
 /* Functions in the helper file.  */
-extern void __timer_mutex_cancel_handler (void *arg);
 extern void __timer_init_once (void);
 extern struct timer_node *__timer_alloc (void);
 extern int __timer_thread_start (struct thread_node *thread);

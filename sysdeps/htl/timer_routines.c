@@ -254,9 +254,7 @@ __timer_thread_dealloc (struct thread_node *thread)
    handler. We never terminate threads ourselves; if a thread gets here
    it means that the evil application has killed it.  If the thread has
    timers, these require servicing and so we must hire a replacement
-   thread right away.  We must also unblock another thread that may
-   have been waiting for this thread to finish servicing a timer (see
-   timer_delete()).  */
+   thread right away.  */
 
 static void
 thread_cleanup (void *val)
@@ -272,7 +270,10 @@ thread_cleanup (void *val)
 
       thread->exists = 0;
 
-      /* We are no longer processing a timer event.  */
+      /* We are no longer processing a timer event; the reference taken
+	 for the notification goes back.  */
+      if (thread->current_timer != NULL)
+	timer_delref (thread->current_timer);
       thread->current_timer = 0;
 
       if (list_isempty (&thread->timer_queue))
@@ -281,9 +282,6 @@ thread_cleanup (void *val)
 	(void) __timer_thread_start (thread);
 
       __pthread_mutex_unlock (&__timer_mutex);
-
-      /* Unblock potentially blocked timer_delete().  */
-      __pthread_cond_broadcast (&thread->cond);
     }
 }
 
@@ -340,8 +338,6 @@ thread_expire_timer (struct thread_node *self, struct timer_node *timer)
   __pthread_mutex_lock (&__timer_mutex);
 
   self->current_timer = 0;
-
-  __pthread_cond_broadcast (&self->cond);
 }
 
 
@@ -538,7 +534,11 @@ thread_func (void *arg)
 	      __timer_thread_queue_timer (self, timer);
 	    }
 
+	  /* The notification or another thread may delete the timer
+	     while the notification runs: a reference keeps the node.  */
+	  timer_addref (timer);
 	  thread_expire_timer (self, timer);
+	  timer_delref (timer);
 	}
 
       thread_wait (self);
@@ -660,12 +660,4 @@ __timer_dealloc (struct timer_node *timer)
   timer->thread = NULL;	/* Break association between timer and thread.  */
   timer->inuse = TIMER_FREE;
   list_append (&timer_free_list, &timer->links);
-}
-
-
-/* Thread cancellation handler which unlocks a mutex.  */
-void
-__timer_mutex_cancel_handler (void *arg)
-{
-  __pthread_mutex_unlock (arg);
 }

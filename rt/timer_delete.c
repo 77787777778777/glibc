@@ -41,23 +41,11 @@ __timer_delete (timer_t timerid)
     __set_errno (EINVAL);
   else
     {
-      if (timer->armed && timer->thread != NULL)
-	{
-	  struct thread_node *thread = timer->thread;
-	  assert (thread != NULL);
-
-	  /* If thread is cancelled while waiting for handler to terminate,
-	     the mutex is unlocked and timer_delete is aborted.  */
-	  pthread_cleanup_push (__timer_mutex_cancel_handler, &__timer_mutex);
-
-	  /* If timer is currently being serviced, wait for it to finish.  */
-	  while (thread->current_timer == timer)
-	    __pthread_cond_wait (&thread->cond, &__timer_mutex);
-
-	  pthread_cleanup_pop (0);
-        }
-
-      /* Remove timer from whatever queue it may be on and deallocate it.  */
+      /* Remove timer from whatever queue it may be on and deallocate it.
+	 The notification which is running, if any, holds a reference of
+	 its own, so the node stays until that returns; no waiting for it,
+	 which would hang when a notification deletes its own timer or two
+	 notifications delete each other's.  */
       timer->inuse = TIMER_DELETED;
       list_unlink_ip (&timer->links);
       timer_delref (timer);

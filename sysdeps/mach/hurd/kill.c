@@ -35,6 +35,7 @@ __kill (pid_t pid, int sig)
 {
   int delivered = 0;		/* Set when we deliver any signal.  */
   error_t err;
+  mach_msg_timeout_t timeout = 1000;
 
   if (pid == __getpid () && _hurd_msgport == MACH_PORT_NULL)
     {
@@ -73,8 +74,15 @@ __kill (pid_t pid, int sig)
 	  error_t kill_port (mach_port_t msgport, mach_port_t refport)
 	    {
 	      if (msgport != MACH_PORT_NULL)
-		/* Send a signal message to his message port.  */
-		return __msg_sig_post (msgport, sig, SI_USER, refport);
+		{
+		  /* A signal to ourselves has to be delivered when we
+		     return: wait for the answer without a limit.  */
+		  if (pid == __getpid ())
+		    return __msg_sig_post (msgport, sig, SI_USER, refport);
+		  /* Send a signal message to his message port.  */
+		  return _hurd_sig_post_one (msgport, sig, SI_USER, refport,
+					     &timeout);
+		}
 
 	      /* The process has no message port.  Perhaps try direct
 		 frobnication of the task.  */

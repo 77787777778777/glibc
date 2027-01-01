@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <hurd.h>
+#include <hurd/exec-ints.h>
 #include <hurd/signal.h>
 #include <hurd/fd.h>
 #include <hurd/id.h>
@@ -105,7 +106,7 @@ __spawni (pid_t *pid, const char *file,
   file_t execfile;
   process_t proc;
   auth_t auth;
-  int ints[INIT_INT_MAX];
+  int ints[INIT_EXEC_INTS];
   file_t *dtable;
   unsigned int dtablesize, orig_dtablesize, i;
   struct hurd_port **dtable_cells;
@@ -329,6 +330,7 @@ __spawni (pid_t *pid, const char *file,
   memset (ints, 0, sizeof ints);
   ints[INIT_UMASK] = _hurd_umask;
   ints[INIT_TRACEMASK] = _hurdsig_traced;
+  _hurd_rlimits_to_ints (ints);
 
   ss = _hurd_self_sigstate ();
 
@@ -849,7 +851,7 @@ retry:
 	   relpath, abspath, args, argslen, env, envlen,
 	   dtable, MACH_MSG_TYPE_COPY_SEND, dtablesize,
 	   ports, MACH_MSG_TYPE_COPY_SEND, _hurd_nports,
-	   ints, INIT_INT_MAX,
+	   ints, INIT_EXEC_INTS,
 	   NULL, 0, NULL, 0);
 
 	/* Fallback for backwards compatibility.  This can just be removed
@@ -861,7 +863,7 @@ retry:
 			      args, argslen, env, envlen,
 			      dtable, MACH_MSG_TYPE_COPY_SEND, dtablesize,
 			      ports, MACH_MSG_TYPE_COPY_SEND, _hurd_nports,
-			      ints, INIT_INT_MAX,
+			      ints, INIT_EXEC_INTS,
 			      NULL, 0, NULL, 0);
 
 	__sigprocmask (SIG_SETMASK, &old, NULL);

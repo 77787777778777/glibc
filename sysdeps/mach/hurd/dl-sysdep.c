@@ -637,6 +637,9 @@ __rtld_execve (const char *file_name, char *const argv[],
   file_t *dtable = _dl_hurd_data->dtable;
   unsigned int dtablesize = _dl_hurd_data->dtablesize;
   int *intarray = _dl_hurd_data->intarray;
+  /* As many ints as came: the exec server passes a longer array on, and
+     the resource limits of the caller are among them.  */
+  mach_msg_type_number_t nintarray = _dl_hurd_data->intarraysize;
   unsigned int i, j;
   mach_port_t *please_dealloc, *pdp;
   mach_port_t *portnames = NULL;
@@ -714,7 +717,7 @@ __rtld_execve (const char *file_name, char *const argv[],
 			   env, envlen,
 			   dtable, MACH_MSG_TYPE_COPY_SEND, dtablesize,
 			   ports, MACH_MSG_TYPE_COPY_SEND, portarraysize,
-			   intarray, INIT_INT_MAX,
+			   intarray, nintarray,
 			   please_dealloc, pdp - please_dealloc,
 			   portnames, nportnames);
 

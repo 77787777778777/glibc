@@ -249,6 +249,12 @@ $(objpfx)tst-fork-locks: $(shared-thread-library)
 tests += tst-exit-signal tst-exit-cancel
 $(objpfx)tst-exit-signal: $(shared-thread-library)
 $(objpfx)tst-exit-cancel: $(shared-thread-library)
+tests += tst-exec-rlimit
+# The same test as a static program: the static C library passes the limits.
+tests += tst-exec-rlimit-static
+tests-static += tst-exec-rlimit-static
+tests += tst-exec-rlimit-fork
+$(objpfx)tst-exec-rlimit-fork: $(shared-thread-library)
 include ../Rules
 
 # intr-rpc.defs defines the INTR_INTERFACE macro to make the generated RPC

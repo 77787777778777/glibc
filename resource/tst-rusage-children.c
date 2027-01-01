@@ -16,7 +16,9 @@
    License along with the GNU C Library; if not, see
    <https://www.gnu.org/licenses/>.  */
 
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/resource.h>
 #include <sys/times.h>
 #include <sys/wait.h>
@@ -91,8 +93,15 @@ do_test (void)
       printf ("info: a %s used %ld ms (getrusage), %ld ms (times)\n",
 	      grandchild ? "grandchild" : "child", rusage, times);
       TEST_VERIFY (rusage >= BURN / 2);
-      TEST_VERIFY (times >= BURN / 2);
+      /* Both say the same, but times may count in hundredths of a second.  */
+      TEST_VERIFY (labs (times - rusage) <= 100);
     }
+
+  /* There is nobody else to ask about.  */
+  struct rusage usage;
+  errno = 0;
+  TEST_COMPARE (getrusage (RUSAGE_CHILDREN + 1000, &usage), -1);
+  TEST_COMPARE (errno, EINVAL);
 
   return 0;
 }

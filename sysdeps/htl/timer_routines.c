@@ -293,6 +293,12 @@ thread_expire_timer (struct thread_node *self, struct timer_node *timer)
 {
   self->current_timer = timer; /* Lets timer_delete know timer is running. */
 
+  /* Without an interval, the timer is not in the queue any more, and there
+     is no time left which it could report.  */
+  if (timer->value.it_interval.tv_sec == 0
+      && timer->value.it_interval.tv_nsec == 0)
+    timer->armed = 0;
+
   __pthread_mutex_unlock (&__timer_mutex);
 
   switch (__builtin_expect (timer->event.sigev_notify, SIGEV_SIGNAL))

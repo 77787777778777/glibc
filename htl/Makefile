@@ -31,6 +31,7 @@ headers := \
   bits/pthread-np.h \
   bits/pthread.h \
   bits/pthreadtypes-arch.h \
+  bits/pthread_stack_min.h \
   bits/pthreadtypes.h \
   bits/semaphore.h \
   bits/thread-shared-types.h \

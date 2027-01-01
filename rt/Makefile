@@ -81,6 +81,7 @@ tests := tst-shm tst-timer tst-timer2 \
 	 tst-mqueue10 \
 	 tst-timer-signo
 tests-internal := tst-timer-sigmask
+tests += tst-timer-expired-old
 
 tests-time64 := \
   tst-aio6-time64 \

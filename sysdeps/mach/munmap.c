@@ -18,6 +18,7 @@
 #include <sys/types.h>
 #include <sys/mman.h>
 #include <errno.h>
+#include <stdint.h>
 #include <mach.h>
 
 /* Deallocate any mapping for the region starting at ADDR and extending LEN
@@ -28,7 +29,10 @@ __munmap (void *addr, size_t len)
 {
   kern_return_t err;
 
-  if (addr == 0)
+  /* For the kernel, a range whose end wraps around is an empty one, and
+     there is nothing wrong with that.  */
+  if (addr == 0 || len == 0
+      || len > (size_t) -1 - (uintptr_t) addr)
     {
       errno = EINVAL;
       return -1;
@@ -37,7 +41,8 @@ __munmap (void *addr, size_t len)
   if (err = __vm_deallocate (__mach_task_self (),
 			     (vm_address_t) addr, (vm_size_t) len))
     {
-      errno = err;
+      errno = (err == KERN_INVALID_ADDRESS || err == KERN_INVALID_ARGUMENT
+	       ? EINVAL : err);
       return -1;
     }
   return 0;

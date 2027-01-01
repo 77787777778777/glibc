@@ -1,5 +1,6 @@
 /* Test poll and select with a short time limit, or none left, beside a
-   server which answers later than another one, or never.
+   server which answers later than another one, or never, or which says that it
+   was interrupted.
 
    Copyright (C) 2026 Free Software Foundation, Inc.
    This file is part of the GNU C Library.
@@ -31,6 +32,7 @@
 #include <hurd/hurd_types.h>
 #include <hurd/io_reply.h>
 #include <mach.h>
+#include <mach/mig_errors.h>
 
 #include <support/check.h>
 #include <support/support.h>
@@ -42,31 +44,68 @@
 /* The message numbers of io_select and io_select_timeout.  */
 enum { select_id = 21012, select_timeout_id = 21031 };
 
-/* Receive one io_select or io_select_timeout from PORT, and answer it with
-   RESULT after MS.  */
+struct request
+{
+  mach_msg_header_t head;
+  char body[128];
+};
+
+/* Receive one io_select or io_select_timeout from PORT.  */
+static void
+get_request (mach_port_t port, struct request *request)
+{
+  TEST_COMPARE (mach_msg (&request->head, MACH_RCV_MSG, 0, sizeof *request,
+                          port, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL),
+                MACH_MSG_SUCCESS);
+}
+
+/* Answer REQUEST with RESULT.  The caller may have gone on without the
+   answer: errors are of no interest.  */
+static void
+send_result (struct request *request, int result)
+{
+  mach_msg_type_name_t type = MACH_MSGH_BITS_REMOTE (request->head.msgh_bits);
+
+  if (request->head.msgh_id == select_id)
+    io_select_reply (request->head.msgh_remote_port, type, 0, result);
+  else if (request->head.msgh_id == select_timeout_id)
+    io_select_timeout_reply (request->head.msgh_remote_port, type, 0, result);
+  else
+    FAIL_EXIT1 ("unexpected message %d", (int) request->head.msgh_id);
+}
+
+/* Answer REQUEST with EINTR, as a server does when the call was interrupted,
+   or when its port has no senders any more.  */
+static void
+send_eintr (struct request *request)
+{
+  mach_msg_type_name_t type = MACH_MSGH_BITS_REMOTE (request->head.msgh_bits);
+  mig_reply_header_t reply =
+    {
+      .Head = { .msgh_bits = MACH_MSGH_BITS (type, 0),
+                .msgh_size = sizeof reply,
+                .msgh_remote_port = request->head.msgh_remote_port,
+                .msgh_id = request->head.msgh_id + 100 },
+      .RetCodeType = { .msgt_name = MACH_MSG_TYPE_INTEGER_32,
+                       .msgt_size = 32, .msgt_number = 1,
+                       .msgt_inline = TRUE },
+      .RetCode = EINTR
+    };
+
+  TEST_COMPARE (mach_msg (&reply.Head, MACH_SEND_MSG, sizeof reply, 0,
+                          MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
+                          MACH_PORT_NULL), MACH_MSG_SUCCESS);
+}
+
+/* Receive one request from PORT, and answer it with RESULT after MS.  */
 static void
 answer (mach_port_t port, int result, int ms)
 {
-  struct
-  {
-    mach_msg_header_t head;
-    char body[128];
-  } request;
-  mach_msg_type_name_t type;
+  struct request request;
 
-  TEST_COMPARE (mach_msg (&request.head, MACH_RCV_MSG, 0, sizeof request,
-                          port, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL),
-                MACH_MSG_SUCCESS);
-  type = MACH_MSGH_BITS_REMOTE (request.head.msgh_bits);
+  get_request (port, &request);
   usleep (ms * 1000);
-  /* The caller may have gone on without the answer: errors are of no
-     interest.  */
-  if (request.head.msgh_id == select_id)
-    io_select_reply (request.head.msgh_remote_port, type, 0, result);
-  else if (request.head.msgh_id == select_timeout_id)
-    io_select_timeout_reply (request.head.msgh_remote_port, type, 0, result);
-  else
-    FAIL_EXIT1 ("unexpected message %d", (int) request.head.msgh_id);
+  send_result (&request, result);
 }
 
 /* Serve the port *ARG: whatever is asked, it is ready to be read, and that
@@ -258,6 +297,73 @@ change (void *arg)
   return NULL;
 }
 
+/* Two servers, and the thread which calls them.  */
+struct two
+{
+  mach_port_t interrupted;
+  mach_port_t ready;
+  int ready_first;
+  thread_t caller;
+};
+
+/* One server says EINTR and the other one that there is something to read.
+   The caller is stopped meanwhile, so that it finds both answers.  */
+static void *
+answer_both (void *arg)
+{
+  struct two *t = arg;
+  struct request interrupted, ready;
+
+  get_request (t->interrupted, &interrupted);
+  get_request (t->ready, &ready);
+  TEST_COMPARE (thread_suspend (t->caller), KERN_SUCCESS);
+  if (t->ready_first)
+    send_result (&ready, SELECT_READ);
+  send_eintr (&interrupted);
+  if (!t->ready_first)
+    send_result (&ready, SELECT_READ);
+  TEST_COMPARE (thread_resume (t->caller), KERN_SUCCESS);
+  return NULL;
+}
+
+/* A descriptor whose server was interrupted is not ready, also when the call
+   succeeds because another one is.  */
+static void
+check_interrupted (int ready_first, int ms)
+{
+  struct two t = { .interrupted = new_port (), .ready = new_port (),
+                   .ready_first = ready_first, .caller = mach_thread_self () };
+  struct pollfd fds[2] = { { new_fd (t.interrupted), POLLIN },
+                           { new_fd (t.ready), POLLIN } };
+  struct timeval tv = { ms / 1000, 0 };
+  fd_set set;
+  pthread_t thr;
+
+  thr = xpthread_create (NULL, answer_both, &t);
+  TEST_COMPARE (poll (fds, 2, ms), 1);
+  TEST_COMPARE (fds[0].revents, 0);
+  TEST_COMPARE (fds[1].revents, POLLIN);
+  xpthread_join (thr);
+
+  FD_ZERO (&set);
+  FD_SET (fds[0].fd, &set);
+  FD_SET (fds[1].fd, &set);
+  thr = xpthread_create (NULL, answer_both, &t);
+  TEST_COMPARE (select (fds[1].fd + 1, &set, NULL, NULL,
+                        ms < 0 ? NULL : &tv), 1);
+  TEST_VERIFY (!FD_ISSET (fds[0].fd, &set));
+  TEST_VERIFY (FD_ISSET (fds[1].fd, &set));
+  xpthread_join (thr);
+  printf ("an interrupted server beside a ready one, %s, limit %d ms\n",
+          ready_first ? "ready first" : "interrupted first", ms);
+
+  xclose (fds[0].fd);
+  xclose (fds[1].fd);
+  mach_port_deallocate (mach_task_self (), t.caller);
+  mach_port_destroy (mach_task_self (), t.interrupted);
+  mach_port_destroy (mach_task_self (), t.ready);
+}
+
 /* A signal which arrives while the call waits for a server ends it with EINTR:
    the call never returns zero after the handler has run.  */
 static void
@@ -403,6 +509,12 @@ do_test (void)
   xclose (fd);
   TEST_COMPARE (new_fd (port), fd);
   check_ready ("after close", fd, idle[0], 0);
+
+  for (int ready_first = 0; ready_first < 2; ready_first++)
+    {
+      check_interrupted (ready_first, -1);
+      check_interrupted (ready_first, 20000);
+    }
 
   check_signal (idle[0], 0, 50, 0);
   check_signal (idle[0], 30, 60, 0);

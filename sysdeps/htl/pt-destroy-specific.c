@@ -79,8 +79,14 @@ __pthread_destroy_specific (struct __pthread *thread)
 
 	      if (__pthread_key_destructors[i])
 		{
+		  void (*destructor) (void *) = __pthread_key_destructors[i];
+
 		  seen_one = 1;
-		  __pthread_key_destructors[i] (value);
+		  /* Not with the lock held: the destructor may wait for a
+		     thread that makes or deletes a key.  */
+		  __pthread_mutex_unlock (&__pthread_key_lock);
+		  destructor (value);
+		  __pthread_mutex_lock (&__pthread_key_lock);
 		}
 	    }
 	}

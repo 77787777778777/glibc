@@ -74,7 +74,7 @@ __pthread_mutex_unlock (pthread_mutex_t *mtxp)
 	{
 	  /* Release the lock. If it's in an inconsistent
 	   * state, mark it as irrecoverable. */
-	  mtxp->__owner_id = ((mtxp->__lock & LLL_DEAD_OWNER)
+	  mtxp->__owner_id = ((mtxp->__lock & LLL_INCONSISTENT)
 			      ? NOTRECOVERABLE_ID : 0);
 	  mtx_robust_remove (self, mtxp);
 	  lll_robust_unlock (mtxp->__lock, flags);

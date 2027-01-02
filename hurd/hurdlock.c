@@ -163,7 +163,8 @@ __lll_robust_lock (void *ptr, int flags)
       else if (val && ((val & LLL_DEAD_OWNER)
 		       || !valid_pid (val & LLL_OWNER_MASK)))
         {
-          if (atomic_compare_and_exchange_bool_acq (iptr, id, val) == 0)
+          if (atomic_compare_and_exchange_bool_acq (iptr,
+		id | LLL_INCONSISTENT, val) == 0)
             return EOWNERDEAD;
         }
       else
@@ -206,7 +207,8 @@ __lll_robust_abstimed_lock (void *ptr,
       else if (val && ((val & LLL_DEAD_OWNER)
 		       || !valid_pid (val & LLL_OWNER_MASK)))
         {
-          if (atomic_compare_and_exchange_bool_acq (iptr, id, val) == 0)
+          if (atomic_compare_and_exchange_bool_acq (iptr,
+		id | LLL_INCONSISTENT, val) == 0)
             return EOWNERDEAD;
         }
       else
@@ -241,7 +243,8 @@ __lll_robust_trylock (void *ptr)
         return 0;
     }
   else if (((val & LLL_DEAD_OWNER) || !valid_pid (val & LLL_OWNER_MASK))
-           && atomic_compare_and_exchange_bool_acq (iptr, id, val) == 0)
+           && atomic_compare_and_exchange_bool_acq (iptr,
+		id | LLL_INCONSISTENT | (val & LLL_WAITERS), val) == 0)
     return EOWNERDEAD;
 
   return EBUSY;

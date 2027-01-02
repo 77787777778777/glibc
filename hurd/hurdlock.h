@@ -25,9 +25,10 @@ struct timespec;
 
 /* Flags for robust locks.  */
 #define LLL_WAITERS      (1U << 31)
-#define LLL_DEAD_OWNER   (1U << 30)
+#define LLL_DEAD_OWNER   (1U << 30)	/* The owner has ended.  */
+#define LLL_INCONSISTENT (1U << 29)	/* The owner got EOWNERDEAD.  */
 
-#define LLL_OWNER_MASK   ~(LLL_WAITERS | LLL_DEAD_OWNER)
+#define LLL_OWNER_MASK   (~(LLL_WAITERS | LLL_DEAD_OWNER | LLL_INCONSISTENT))
 
 /* Wait on 64-bit address PTR, without blocking if its contents
    are different from the pair <LO, HI>.  */

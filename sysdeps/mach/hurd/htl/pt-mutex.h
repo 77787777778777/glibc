@@ -88,11 +88,6 @@ mtx_robust_remove (struct __pthread *self, pthread_mutex_t *mtxp)
         {   \
           mtxp->__owner_id = self->thread;   \
           mtxp->__cnt = 1;   \
-          if (ret == EOWNERDEAD)   \
-            {   \
-              mtxp->__lock = mtxp->__lock | LLL_DEAD_OWNER;   \
-              atomic_write_barrier ();   \
-            }   \
           mtx_robust_add (self, mtxp);   \
         }   \
     }   \

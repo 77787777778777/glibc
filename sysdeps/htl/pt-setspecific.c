@@ -45,6 +45,12 @@ __pthread_setspecific (pthread_key_t key, const void *value)
       int newsize = 2 * key + 1;
       void **new;
 
+      /* pthread_key_delete looks at the tables of all threads: it must
+	 not remove a value from the old table once that is copied, nor
+	 write to it once it is free.  */
+      __pthread_key_lock_ready ();
+      __pthread_mutex_lock (&__pthread_key_lock);
+
       if (self->thread_specifics == NULL)
 	{
 	  self->thread_specifics_size = PTHREAD_STATIC_KEYS;
@@ -59,12 +65,17 @@ __pthread_setspecific (pthread_key_t key, const void *value)
 			 newsize * sizeof (new[0]));
 	}
       if (new == NULL)
-	return ENOMEM;
+	{
+	  __pthread_mutex_unlock (&__pthread_key_lock);
+	  return ENOMEM;
+	}
 
       memset (&new[self->thread_specifics_size], 0,
 	      (newsize - self->thread_specifics_size) * sizeof (new[0]));
       self->thread_specifics = new;
       self->thread_specifics_size = newsize;
+
+      __pthread_mutex_unlock (&__pthread_key_lock);
     }
 
   self->thread_specifics[key] = (void *) value;

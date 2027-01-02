@@ -49,8 +49,11 @@ extern int __pthread_key_count;
    __PTHREAD_KEY_COUNT).  */
 extern int __pthread_key_invalid_count;
 
-/* Protects the above variables.  This must be a recursive lock: the
-   destructors may call pthread_key_delete.  */
+/* Protects the above variables, and THREAD_SPECIFICS and
+   THREAD_SPECIFICS_SIZE of every thread: pthread_key_delete removes the
+   value of the key from all tables.  The thread itself may read them, and
+   set a value, without the lock.  It is a recursive lock, because malloc is
+   called with it held, and a malloc of the program may use keys itself.  */
 extern pthread_mutex_t __pthread_key_lock;
 
 /* Protects the initialization of the mutex above.  */

@@ -101,10 +101,13 @@ __pthread_destroy_specific (struct __pthread *thread)
       __sched_yield ();
     }
 
+  /* pthread_key_delete looks at the tables of all threads.  */
+  __pthread_mutex_lock (&__pthread_key_lock);
   free (thread->thread_specifics);
   thread->thread_specifics = 0;
   thread->thread_specifics_size = 0;
   memset (&thread->static_thread_specifics, 0,
 	  sizeof (thread->static_thread_specifics));
+  __pthread_mutex_unlock (&__pthread_key_lock);
 }
 libc_hidden_def (__pthread_destroy_specific)

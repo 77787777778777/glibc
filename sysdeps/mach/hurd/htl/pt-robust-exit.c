@@ -34,11 +34,16 @@ __pthread_robust_exit (struct __pthread *self)
 
   while ((mtxp = self->robust_head) != NULL)
     {
+      int flags = mtxp->__flags & GSYNC_SHARED;
+
       self->robust_head = mtxp->__pointer_aligned;
       mtxp->__pointer_aligned = NULL;
-      atomic_fetch_or_acquire (&mtxp->__lock, LLL_DEAD_OWNER);
-      __lll_set_wake (&mtxp->__lock, mtxp->__lock,
-		      mtxp->__flags & GSYNC_SHARED);
+      /* A later thread with the same number is not the owner.  */
+      mtxp->__owner_id = 0;
+      atomic_fetch_or_release (&mtxp->__lock, LLL_DEAD_OWNER);
+      /* From here on another thread can have the mutex, since waiters look
+	 at the word by themselves from time to time: do not write to it.  */
+      __lll_wake (&mtxp->__lock, flags);
     }
 }
 libc_hidden_def (__pthread_robust_exit)

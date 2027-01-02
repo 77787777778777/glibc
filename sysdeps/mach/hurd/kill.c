@@ -37,6 +37,7 @@ __kill (pid_t pid, int sig)
   error_t err;
   mach_port_t proc;
   struct hurd_userlink ulink;
+  mach_msg_timeout_t timeout = 1000;
 
   if (pid == __getpid () && _hurd_msgport == MACH_PORT_NULL)
     {
@@ -74,9 +75,29 @@ __kill (pid_t pid, int sig)
 	  error_t taskerr;
 	  error_t kill_port (mach_port_t msgport, mach_port_t refport)
 	    {
+	      /* A signal number which does not exist is refused here; a
+		 process that does not answer would not say it.  */
+	      if (sig < 0 || sig >= NSIG)
+		return EINVAL;
+
 	      if (msgport != MACH_PORT_NULL)
-		/* Send a signal message to his message port.  */
-		return __msg_sig_post (msgport, sig, SI_USER, refport);
+		{
+		  /* When his task port could not be got, the reference
+		     port is the session's, and only SIGCONT can be sent
+		     with it (signal_allowed in hurdsig.c).  What the
+		     process would answer for another signal is settled
+		     then, whether it answers or not.  */
+		  if (taskerr && sig != SIGCONT)
+		    return taskerr;
+
+		  /* A signal to ourselves has to be delivered when we
+		     return: wait for the answer without a limit.  */
+		  if (pid == __getpid ())
+		    return __msg_sig_post (msgport, sig, SI_USER, refport);
+		  /* Send a signal message to his message port.  */
+		  return _hurd_sig_post_one (msgport, sig, SI_USER, refport,
+					     &timeout);
+		}
 
 	      /* The process has no message port.  Perhaps try direct
 		 frobnication of the task.  */

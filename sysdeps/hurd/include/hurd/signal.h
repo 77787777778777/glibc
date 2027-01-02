@@ -12,6 +12,11 @@ extern int _hurd_sigstate_is_global_rcv (const struct hurd_sigstate *ss);
 
 #ifndef _ISOMAC
 
+/* Nonzero while the signal thread handles the message of an exception whose
+   thread does not wait for the answer any more.  When a thread is aborted,
+   the kernel destroys the reply port of its exception.  */
+extern int _hurdsig_exc_abandoned attribute_hidden;
+
 /* Lock _hurd_siglock and LOCK, which is the lock of a sigstate.  */
 extern void _hurd_siglock_lock_with (spin_lock_t *lock) attribute_hidden;
 

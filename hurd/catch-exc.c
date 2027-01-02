@@ -58,10 +58,22 @@ _S_catch_exception_raise (mach_port_t port,
      codes into a signal number and subcode.  */
   _hurd_exception2signal (&d, &signo);
 
+  if (_hurdsig_exc_abandoned)
+    {
+      /* THREAD runs: it was aborted after it had raised the exception, to
+	 run the handler of another signal for instance.  It executes the
+	 instruction again, and when that still fails, there is another
+	 exception.  Only a trap does not come again.  The thread can also
+	 have ended by now.  */
+      if (signo != SIGTRAP || ! MACH_PORT_VALID (thread))
+	goto done;
+      d.exc = 0;
+    }
+
   /* Find the sigstate structure for the faulting thread.  */
   ss = _hurd_thread_sigstate (thread);
 
-  if (__spin_lock_locked (&ss->lock))
+  if (! _hurdsig_exc_abandoned && __spin_lock_locked (&ss->lock))
     {
       /* Loser.  The thread faulted with its sigstate lock held.  Its
 	 sigstate data is now suspect.  So we reset the parts of it which
@@ -112,10 +124,14 @@ _S_catch_exception_raise (mach_port_t port,
 			      MACH_PORT_NULL, MACH_MSG_TYPE_PORT_SEND,
 			      0);
 
+ done:
   err = __mach_port_deallocate (__mach_task_self (), task);
   assert_perror (err);
-  err = __mach_port_deallocate (__mach_task_self (), thread);
-  assert_perror (err);
+  if (MACH_PORT_VALID (thread))
+    {
+      err = __mach_port_deallocate (__mach_task_self (), thread);
+      assert_perror (err);
+    }
 
   return KERN_SUCCESS;
 }

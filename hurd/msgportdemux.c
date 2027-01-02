@@ -20,6 +20,8 @@
 #include <hurd/signal.h>
 #include <stddef.h>
 
+int _hurdsig_exc_abandoned;
+
 static boolean_t
 msgport_server (mach_msg_header_t *inp,
 		mach_msg_header_t *outp)
@@ -29,6 +31,7 @@ msgport_server (mach_msg_header_t *inp,
   extern boolean_t _S_exc_server (mach_msg_header_t *inp,
 				  mach_msg_header_t *outp);
 
+  _hurdsig_exc_abandoned = inp->msgh_remote_port == MACH_PORT_DEAD;
   return (_S_exc_server (inp, outp)
 	  || _S_msg_server (inp, outp));
 }

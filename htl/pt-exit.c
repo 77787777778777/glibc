@@ -72,6 +72,12 @@ __pthread_exit (void *status)
      point if another thread calls `pthread_exit' and happens to be
      the last thread.  */
 
+  /* Mark robust mutexes still held by this thread dead-owner so
+     a waiter acquires with EOWNERDEAD instead of wedging.  Do it before
+     this thread can be joined: whoever has joined it expects that, and may
+     free the mutexes.  */
+  __pthread_robust_exit (self);
+
   __pthread_mutex_lock (&self->state_lock);
 
   if (self->cancel_state == PTHREAD_CANCEL_ENABLE && self->cancel_pending)
@@ -105,10 +111,6 @@ __pthread_exit (void *status)
 
       break;
     }
-
-  /* Mark robust mutexes still held by this thread dead-owner so
-     a waiter acquires with EOWNERDEAD instead of wedging. */
-  __pthread_robust_exit (self);
 
   /* Destroy any signal state.  */
   __pthread_sigstate_destroy (self);

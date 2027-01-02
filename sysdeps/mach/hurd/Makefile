@@ -283,16 +283,6 @@ ifeq ($(subdir),htl)
 # (setprotocol support)
 test-xfail-tst-cond24 = yes
 test-xfail-tst-cond25 = yes
-
-# For bug 25563
-# (robust support against dead threads)
-test-xfail-tst-robust1 = yes
-test-xfail-tst-robust2 = yes
-test-xfail-tst-robust3 = yes
-test-xfail-tst-robust4 = yes
-test-xfail-tst-robust5 = yes
-test-xfail-tst-robust6 = yes
-test-xfail-tst-robust9 = yes
 endif
 
 ifeq ($(subdir),elf)
@@ -317,6 +307,11 @@ endif
 ifeq ($(subdir),htl)
 tests += tst-hurd-cond-stale-wakeup
 tests += tst-hurd-sched-yield
+tests += tst-robust-exit
+modules-names += tst-robust-exit-mod
+tst-robust-exit-ENV = LD_PRELOAD=$(objpfx)tst-robust-exit-mod.so
+$(objpfx)tst-robust-exit.out: $(objpfx)tst-robust-exit-mod.so
+tests += tst-robust-recover
 # It asks for thread priorities.
 $(objpfx)tst-hurd-sched-yield: $(common-objpfx)mach/libmachuser.so
 endif
